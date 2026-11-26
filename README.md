@@ -11,6 +11,7 @@ This repo is **public** - never put passwords, tokens or other secrets in any fi
 | Contest Comment Helper (`contestcomment.user.js`) | On Instagram and Facebook contest posts from listed accounts/pages, finds the most common answer and types it into the comment box. Never clicks Post. | https://raw.githubusercontent.com/zoytoy/tm-scripts/main/contestcomment.user.js |
 | Auto Login to Casinos (`auto-login.user.js`) | On a casino's login page, waits for the captcha to be solved, then logs in. Each user chooses per site whether they use Google or email/password. | https://raw.githubusercontent.com/zoytoy/tm-scripts/main/auto-login.user.js |
 | LuckyParty Auto Claim Now + Close Popups (`auto-claim.user.js`) | On luckparty.com and americanluck.com, clicks the "Claim Now" button when it appears and closes the retarget / welcome-back popups. | https://raw.githubusercontent.com/zoytoy/tm-scripts/main/auto-claim.user.js |
+| Entry Request Text Extractor (`entry-request-text.user.js`) | On the Chumba (VGW) Entry Request scratch card, a button at the top of the card copies its text (games, code, statement) to the clipboard, formatted, without scratching. | https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js |
 
 ## Onboarding a new user
 
