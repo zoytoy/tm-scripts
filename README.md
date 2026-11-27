@@ -12,6 +12,7 @@ This repo is **public** - never put passwords, tokens or other secrets in any fi
 | Auto Login to Casinos (`auto-login.user.js`) | On a casino's login page, waits for the captcha to be solved, then logs in. Each user chooses per site whether they use Google or email/password. | https://raw.githubusercontent.com/zoytoy/tm-scripts/main/auto-login.user.js |
 | LuckyParty Auto Claim Now + Close Popups (`auto-claim.user.js`) | On luckparty.com and americanluck.com, clicks the "Claim Now" button when it appears and closes the retarget / welcome-back popups. | https://raw.githubusercontent.com/zoytoy/tm-scripts/main/auto-claim.user.js |
 | Entry Request Text Extractor (`entry-request-text.user.js`) | On the Chumba (VGW) Entry Request scratch card, a button at the top of the card copies its text (games, code, statement) to the clipboard, formatted, without scratching. | https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js |
+| CrownCoins App Check Guard (`crowncoins-appcheck-guard.user.js`) | On crowncoinscasino.com, detects when Google's App Check (reCAPTCHA) keeps returning 403 so login can't work, stops the page's retry loop, and pauses the site on a cooldown (1h, doubling to 12h). Tabs opened during the cooldown (SC Collector or giveaway links) are stopped before the site loads, and the giveaway links are saved to retry later. | https://raw.githubusercontent.com/zoytoy/tm-scripts/main/crowncoins-appcheck-guard.user.js |
 
 ## Onboarding a new user
 
@@ -82,4 +83,5 @@ On the post's page: Tampermonkey menu -> "Add this post's poster/page". It pushe
 
 - **casino-form**: runs on all https pages but does nothing on unlisted sites. The Google Form URL and field IDs are in the file (public); if someone spams the sheet, make the repo private and clean the rows - note auto-update stops while the repo is private.
 - **auto-login**: installed on every https page but does nothing on unlisted domains. Keeps per-site login method (`method:<domain>`) and saved popup-login credentials (`creds:<domain>`) in each computer's Tampermonkey storage. Its token is entered separately from the other scripts' tokens. Keep the original `@name`/`@namespace` unchanged so installing over an older copy preserves saved logins.
+- **crowncoins-appcheck-guard**: state (cooldown, strikes, saved links) is in crowncoinscasino.com's localStorage on each computer. Reset with the Retry now / Reset strikes buttons or by adding `?ccc_reset=1` to any CrownCoins URL. Blocked tabs get `data-ccc-guard="blocked"` on `<html>` so automation can detect them.
 - **contestcomment**: never submits anything; you always click Post yourself.
