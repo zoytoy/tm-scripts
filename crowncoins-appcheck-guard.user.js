@@ -1,10 +1,12 @@
 // ==UserScript==
 // @name         CrownCoins App Check Guard
 // @namespace    scott.crowncoins.guard
-// @version      1.0.0
-// @description  Detects CrownCoins Firebase App Check / login failures, stops the page's retry loop, and puts the site on a cooldown so automation and giveaway links stop re-hitting it. Saves giveaway links opened during cooldown so you can claim them later.
+// @version      1.1.0
+// @description  Detects CrownCoins / CrownRips Firebase App Check / login failures, stops the page's retry loop, and puts the site on a cooldown so automation and giveaway links stop re-hitting it. Saves giveaway links opened during cooldown so you can claim them later.
 // @match        https://crowncoinscasino.com/*
 // @match        https://*.crowncoinscasino.com/*
+// @match        https://crownrips.com/*
+// @match        https://*.crownrips.com/*
 // @updateURL    https://raw.githubusercontent.com/zoytoy/tm-scripts/main/crowncoins-appcheck-guard.user.js
 // @downloadURL  https://raw.githubusercontent.com/zoytoy/tm-scripts/main/crowncoins-appcheck-guard.user.js
 // @run-at       document-start
@@ -25,6 +27,8 @@
     MAX_SAVED_LINKS: 50,          // giveaway links remembered while blocked
   };
 
+  // Same Firebase project + reCAPTCHA key on both sites. Cooldown is per site (localStorage is per origin).
+  const SITE = /crownrips\.com$/i.test(location.hostname) ? 'CrownRips' : 'CrownCoins';
   const KEY = 'cccGuard.v1';
   const TAG = '[CCC Guard]';
   const log = (...a) => console.log(TAG, ...a);
@@ -98,7 +102,7 @@
       : '';
     return `
       <div class="box">
-        <h2>CrownCoins paused</h2>
+        <h2>${esc(SITE)} paused</h2>
         <p>${esc(reason)}</p>
         <p>Cooldown until <b>${esc(fmt(s.blockedUntil))}</b> (block #${s.strikes || 1}). Tabs opened before then are stopped before the site loads.</p>
         <p class="muted">Cause: Google's reCAPTCHA check (Firebase App Check) is returning 403, so login can't work from here right now.</p>
@@ -170,7 +174,7 @@
     try { window.stop(); } catch {}
     const s = load();
     document.documentElement.innerHTML =
-      `<head><meta charset="utf-8"><title>CrownCoins paused</title><style>${CSS}</style></head>` +
+      `<head><meta charset="utf-8"><title>${SITE} paused</title><style>${CSS}</style></head>` +
       `<body style="margin:0;background:#0a0c14"><div id="ccc-guard">${buildBox(reason, s)}</div></body>`;
     markDom(reason);
     const root = document.getElementById('ccc-guard');
@@ -235,7 +239,7 @@
 
     // Once tripped (here or in another tab), stop the page's App Check / login retries cold.
     if (watched && (tripped || isBlocked())) {
-      return Promise.reject(new TypeError('CCC Guard: CrownCoins paused (App Check cooldown)'));
+      return Promise.reject(new TypeError(`CCC Guard: ${SITE} paused (App Check cooldown)`));
     }
 
     const p = nativeFetch.apply(window, arguments);
@@ -267,7 +271,7 @@
     if (e.key === KEY && isBlocked() && !tripped) {
       tripped = true;
       log('Blocked from another tab — stopping retries here');
-      showOverlay('CrownCoins was paused from another tab.');
+      showOverlay(`${SITE} was paused from another tab.`);
     }
   });
 
