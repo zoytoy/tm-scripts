@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CrownCoins App Check Guard
 // @namespace    scott.crowncoins.guard
-// @version      1.1.0
-// @description  Detects CrownCoins / CrownRips Firebase App Check / login failures, stops the page's retry loop, and puts the site on a cooldown so automation and giveaway links stop re-hitting it. Saves giveaway links opened during cooldown so you can claim them later.
+// @version      1.2.0
+// @description  Detects CrownCoins / CrownRips Firebase App Check and sign-in reCAPTCHA failures, stops the page's retry loop, and puts the site on a cooldown so automation and giveaway links stop re-hitting it. Saves giveaway links opened during cooldown so you can claim them later.
 // @match        https://crowncoinscasino.com/*
 // @match        https://*.crowncoinscasino.com/*
 // @match        https://crownrips.com/*
@@ -259,6 +259,7 @@
       } else if (res.status === 400 || res.status === 401 || res.status === 403) {
         res.clone().text().then((body) => {
           if (/APP[_-]?CHECK/i.test(body)) trip('Login was rejected: App Check token invalid.');
+          else if (/CAPTCHA[_-]?CHECK[_-]?FAILED/i.test(body)) trip("Login was rejected: Firebase's reCAPTCHA check on sign-in failed (auth/captcha-check-failed).");
         }).catch(() => {});
       }
     }).catch(() => {});
