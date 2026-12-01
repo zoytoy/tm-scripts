@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.0.2
+// @version      1.0.3
 // @description  On the Chumba (VGW) Entry Request scratch card, a button at the top copies the card's text (games, code, statement) to the clipboard, formatted, without scratching
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @updateURL    https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js
@@ -52,17 +52,20 @@
                      background: #fffbea; color: #222; border: 1px solid #e8dca8; border-radius: 8px;
                      padding: 16px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
                      font: 400 15px/1.45 system-ui, Segoe UI, Arial, sans-serif; }
-            .text { white-space: pre-wrap; margin: 0 0 12px; max-height: 60vh; overflow: auto;
-                    user-select: text; }
-            .row { display: flex; gap: 8px; align-items: center; }
+            .text { display: block; width: 100%; box-sizing: border-box; white-space: pre-wrap;
+                    margin: 0 0 12px; max-height: 60vh; overflow: auto; resize: none; border: 0;
+                    padding: 0; background: transparent; color: inherit; font: 400 16px/1.45 system-ui,
+                    Segoe UI, Arial, sans-serif; user-select: text; -webkit-user-select: text; outline: none; }
+            .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
             .status { font-size: 13px; color: #15803d; margin-left: auto; }
             .status.err { color: #b91c1c; }
         </style>
         <div class="bar"><button id="go">📋 Extract Entry Text</button></div>
         <div class="panel" id="panel">
-            <div class="text" id="text"></div>
+            <textarea class="text" id="text" inputmode="none" spellcheck="false"></textarea>
             <div class="row">
                 <button id="copy">Copy again</button>
+                <button id="select" class="ghost">Select All</button>
                 <button id="close" class="ghost">Close</button>
                 <span class="status" id="status"></span>
             </div>
@@ -71,44 +74,80 @@
 
     const $ = id => root.getElementById(id);
 
-    // Tampermonkey has GM_setClipboard; the iPhone Userscripts app (Safari) has GM.setClipboard.
-    // The plain-page copy runs first, while the tap still counts as the user's own action.
+    const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    // Copy through a hidden textarea in the page. iPhone Safari won't select text in a
+    // readonly textarea, so it is left editable (inputmode=none keeps the keyboard away)
+    // and selected both ways iOS needs. Must run inside the tap, before any await.
     function pageCopy(text) {
         const ta = document.createElement('textarea');
         ta.value = text;
-        ta.setAttribute('readonly', '');
-        ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+        ta.setAttribute('inputmode', 'none');
+        ta.contentEditable = 'true';
+        ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0';
         document.documentElement.appendChild(ta);
-        ta.focus();
-        ta.setSelectionRange(0, text.length);
         let ok = false;
-        try { ok = document.execCommand('copy'); } catch (e) {}
+        try {
+            ta.focus();
+            const range = document.createRange();
+            range.selectNodeContents(ta);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            ta.setSelectionRange(0, text.length);
+            ok = document.execCommand('copy');
+        } catch (e) {}
+        ta.blur();
         ta.remove();
         return ok;
     }
 
+    // Returns the way it copied ('tm', 'page', 'gm', 'web'), or '' if every way failed.
+    // Tampermonkey (PC) has GM_setClipboard; the iPhone Userscripts app has GM.setClipboard.
     async function copy(text) {
-        if (typeof GM_setClipboard === 'function') {
-            try { GM_setClipboard(text, 'text'); return true; } catch (e) {}
-        }
-        if (pageCopy(text)) return true;
+        const tm = () => {
+            if (typeof GM_setClipboard !== 'function') return false;
+            try { GM_setClipboard(text, 'text'); return true; } catch (e) { return false; }
+        };
+        if (!IS_IOS && tm()) return 'tm';
+        if (pageCopy(text)) return 'page';
         if (typeof GM !== 'undefined' && GM && typeof GM.setClipboard === 'function') {
-            try { await GM.setClipboard(text); return true; } catch (e) {}
+            try { await GM.setClipboard(text, 'text'); return 'gm'; } catch (e) {}
         }
         if (navigator.clipboard && navigator.clipboard.writeText) {
-            try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+            try { await navigator.clipboard.writeText(text); return 'web'; } catch (e) {}
         }
-        return false;
+        if (IS_IOS && tm()) return 'tm';
+        return '';
     }
 
-    const COPY_FAILED = 'Copy failed - select the text above and copy it';
+    const COPY_FAILED = IS_IOS
+        ? "Couldn't copy - tap Select All, then tap the blue text and choose Copy"
+        : 'Copy failed - tap Select All, then press Ctrl+C';
+
+    function report(way) {
+        $('status').textContent = way ? `Copied ✓ (${way})` : COPY_FAILED;
+        $('status').className = 'status' + (way ? '' : ' err');
+    }
+
+    // Select the panel's text so a manual Copy is one tap away
+    function selectAll() {
+        const t = $('text');
+        t.focus();
+        t.setSelectionRange(0, t.value.length);
+    }
 
     function show(text, status, isError) {
-        $('text').textContent = text;
+        const t = $('text');
+        t.value = text;
         $('status').textContent = status;
         $('status').className = 'status' + (isError ? ' err' : '');
         $('copy').style.display = isError ? 'none' : '';
+        $('select').style.display = isError ? 'none' : '';
         $('panel').style.display = 'block';
+        t.style.height = 'auto';
+        t.style.height = t.scrollHeight + 'px';
     }
 
     $('go').addEventListener('click', async () => {
@@ -118,16 +157,14 @@
             return;
         }
         show(text, 'Copying…', false);
-        const ok = await copy(text);
-        $('status').textContent = ok ? 'Copied ✓' : COPY_FAILED;
-        $('status').className = 'status' + (ok ? '' : ' err');
+        report(await copy(text));
     });
 
     $('copy').addEventListener('click', async () => {
-        const ok = await copy($('text').textContent);
-        $('status').textContent = ok ? 'Copied ✓' : COPY_FAILED;
-        $('status').className = 'status' + (ok ? '' : ' err');
+        report(await copy($('text').value));
     });
+
+    $('select').addEventListener('click', selectAll);
 
     $('close').addEventListener('click', () => { $('panel').style.display = 'none'; });
 })();
