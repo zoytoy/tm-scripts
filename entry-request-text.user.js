@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.0.3
-// @description  On the Chumba (VGW) Entry Request scratch card, a button at the top copies the card's text (games, code, statement) to the clipboard, formatted, without scratching
+// @version      1.0.4
+// @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @updateURL    https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js
 // @downloadURL  https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js
@@ -16,9 +16,15 @@
 // reads it straight from the DOM. Tampermonkey runs this inside that iframe, which is
 // why the button shows at the top of the card's frame, not the top of the lobby.
 // Also works on iPhone/iPad in Safari with the free "Userscripts" app.
+//
+// "Print card" opens the Handwriting Composer (a server on the home network) with the card
+// text; the composer asks once per phone whose handwriting to use, writes the 4x6 card and
+// prints it. Only works on the same Wi-Fi as that server.
 
 (function () {
     'use strict';
+
+    const COMPOSER = 'http://192.168.0.17:4173/';
 
     // Headings and buttons around the card, not part of what gets copied
     const SKIP = /^(entry request|next|return to play|scratch here)$/i;
@@ -47,6 +53,9 @@
                      color: #fff; background: #1f6fd1; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
             button:hover { background: #185bb0; }
             button.ghost { background: #6b7280; }
+            button.print { background: #15803d; }
+            .bar { display: flex; gap: 8px; white-space: nowrap; }
+            .open { display: none; margin-top: 8px; font-weight: 600; color: #1f6fd1; }
             .panel { display: none; position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
                      width: min(520px, calc(100vw - 24px)); z-index: 2147483647; box-sizing: border-box;
                      background: #fffbea; color: #222; border: 1px solid #e8dca8; border-radius: 8px;
@@ -60,7 +69,7 @@
             .status { font-size: 13px; color: #15803d; margin-left: auto; }
             .status.err { color: #b91c1c; }
         </style>
-        <div class="bar"><button id="go">📋 Extract Entry Text</button></div>
+        <div class="bar"><button id="go">📋 Extract Entry Text</button> <button id="print" class="print">🖨 Print card</button></div>
         <div class="panel" id="panel">
             <textarea class="text" id="text" inputmode="none" spellcheck="false"></textarea>
             <div class="row">
@@ -69,6 +78,7 @@
                 <button id="close" class="ghost">Close</button>
                 <span class="status" id="status"></span>
             </div>
+            <a class="open" id="open" target="_blank" rel="noopener">Tap here to open the print page</a>
         </div>`;
     document.documentElement.appendChild(host);
 
@@ -145,10 +155,37 @@
         $('status').className = 'status' + (isError ? ' err' : '');
         $('copy').style.display = isError ? 'none' : '';
         $('select').style.display = isError ? 'none' : '';
+        $('open').style.display = 'none';
         $('panel').style.display = 'block';
         t.style.height = 'auto';
         t.style.height = t.scrollHeight + 'px';
     }
+
+    // Copies the text too, then opens the composer's print page with the text in the #hash
+    // (the hash never reaches the server's logs). Both start inside the tap: the copy's
+    // first try and window.open run before any await, which iPhone Safari requires.
+    $('print').addEventListener('click', async () => {
+        const text = extractCardText();
+        if (!text) {
+            show('No card text found on this page yet. Wait for the card to load, then try again.', '', true);
+            return;
+        }
+        const copying = copy(text);
+        const url = COMPOSER + '#card=' + encodeURIComponent(text);
+        const win = window.open(url, '_blank');
+        show(text, '', false);
+        const way = await copying;
+        if (win) {
+            try { win.opener = null; } catch (e) {}
+            $('status').textContent = (way ? 'Copied ✓ · ' : '') + 'Print page opened';
+            $('status').className = 'status';
+        } else {
+            $('open').href = url;
+            $('open').style.display = 'block';
+            $('status').textContent = (way ? 'Copied ✓ · ' : '') + 'The print page was blocked';
+            $('status').className = 'status err';
+        }
+    });
 
     $('go').addEventListener('click', async () => {
         const text = extractCardText();
