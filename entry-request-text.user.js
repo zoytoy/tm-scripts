@@ -1,9 +1,14 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.0.5
-// @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer
+// @version      1.1.0
+// @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer. On a phone it also adds an "Entry Request" button to those lobbies that opens the form, and types your saved full name into it.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
+// @match        https://lobby.chumbacasino.com/*
+// @match        https://play.globalpoker.com/*
+// @match        https://luckylandcasino.com/*
+// @match        https://www.luckylandcasino.com/*
+// @match        https://play.luckylandcasino.com/*
 // @updateURL    https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js
 // @downloadURL  https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js
 // @run-at       document-idle
@@ -11,6 +16,10 @@
 // @grant        GM.setClipboard
 // @grant        GM_openInTab
 // @grant        GM.openInTab
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM.getValue
+// @grant        GM.setValue
 // ==/UserScript==
 
 // The Entry Request card is a cross-origin iframe (payments.vgwgroup.net) inside the
@@ -22,11 +31,28 @@
 // "Print card" opens the Handwriting Composer (a server on the home network) with the card
 // text; the composer asks once per phone whose handwriting to use, writes the 4x6 card and
 // prints it. Only works on the same Wi-Fi as that server.
+//
+// Phones only (iPhone / iPad / Android), the way the SC Collector extension does it on a PC:
+// - In the Chumba / LuckyLand / Global Poker lobby, a "📝 Entry Request" button clicks through
+//   the site's own menus to the Entry Request form.
+// - On the form, the full name saved on this phone (asked the first time) is typed into the
+//   "Type here" box. You still sign and swipe yourself.
+// Not on a PC: there the extension types the name itself, and two typists would garble it.
 
 (function () {
     'use strict';
 
     const COMPOSER = 'http://192.168.0.17:4173/';
+    const NAME_KEY = 'entryRequestFullName';
+
+    const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const IS_PHONE = IS_IOS || /Android/i.test(navigator.userAgent);
+
+    if (location.hostname !== 'payments.vgwgroup.net') {
+        if (IS_PHONE && window === window.top) lobbyButton();
+        return;
+    }
 
     // Headings and buttons around the card, not part of what gets copied
     const SKIP = /^(entry request|next|return to play|scratch here)$/i;
@@ -56,7 +82,8 @@
             button:hover { background: #185bb0; }
             button.ghost { background: #6b7280; }
             button.print { background: #15803d; }
-            .bar { display: flex; gap: 8px; white-space: nowrap; }
+            .bar { display: flex; gap: 8px; white-space: nowrap; flex-wrap: wrap; justify-content: center;
+                   width: max-content; max-width: calc(100vw - 16px); }
             .open { display: none; margin-top: 8px; font-weight: 600; color: #1f6fd1; }
             .panel { display: none; position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
                      width: min(520px, calc(100vw - 24px)); z-index: 2147483647; box-sizing: border-box;
@@ -70,8 +97,29 @@
             .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
             .status { font-size: 13px; color: #15803d; margin-left: auto; }
             .status.err { color: #b91c1c; }
+            .name { display: none; position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+                    width: min(420px, calc(100vw - 24px)); z-index: 2147483647; box-sizing: border-box;
+                    background: #eef6ff; color: #222; border: 1px solid #b6d4f5; border-radius: 8px;
+                    padding: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+                    font: 400 15px/1.4 system-ui, Segoe UI, Arial, sans-serif; }
+            .name input { display: block; width: 100%; box-sizing: border-box; margin: 8px 0 10px;
+                          padding: 8px 10px; border: 1px solid #9ca3af; border-radius: 6px;
+                          font: 400 16px/1.3 system-ui, Segoe UI, Arial, sans-serif; color: #111; background: #fff; }
+            .toast { display: none; position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+                     z-index: 2147483647; background: #15803d; color: #fff; border-radius: 6px; padding: 8px 14px;
+                     font: 600 14px/1.2 system-ui, Segoe UI, Arial, sans-serif; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
         </style>
-        <div class="bar"><button id="go">📋 Extract Entry Text</button> <button id="print" class="print">🖨 Print card</button></div>
+        <div class="bar"><button id="go">📋 Extract Entry Text</button> <button id="print" class="print">🖨 Print card</button> <button id="nameBtn" class="ghost" style="display:none">✍️ Name</button></div>
+        <div class="name" id="namePanel">
+            <b>Your full name, as it appears on your ID</b><br>
+            <span style="font-size:13px;color:#4b5563">Saved on this phone only, and typed into the Entry Request form for you.</span>
+            <input id="nameInput" type="text" autocomplete="name" autocapitalize="words" spellcheck="false">
+            <div class="row">
+                <button id="nameSave">Save and type it</button>
+                <button id="nameCancel" class="ghost">Not now</button>
+            </div>
+        </div>
+        <div class="toast" id="toast"></div>
         <div class="panel" id="panel">
             <textarea class="text" id="text" inputmode="none" spellcheck="false"></textarea>
             <div class="row">
@@ -85,9 +133,6 @@
     document.documentElement.appendChild(host);
 
     const $ = id => root.getElementById(id);
-
-    const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
     // Copy through a hidden textarea in the page. iPhone Safari won't select text in a
     // readonly textarea, so it is left editable (inputmode=none keeps the keyboard away)
@@ -213,4 +258,246 @@
     $('select').addEventListener('click', selectAll);
 
     $('close').addEventListener('click', () => { $('panel').style.display = 'none'; });
+
+    // ===== TYPE YOUR NAME INTO THE FORM (phones only) =====
+    // Same field and same typing as the extension's typeSavedText step on a PC: the box with
+    // placeholder "Type here", one character at a time through the native value setter so the
+    // form's React state sees it. Each box is typed into once; if you clear it, it stays clear.
+
+    if (IS_PHONE) {
+        $('nameBtn').style.display = '';
+        const typedInto = new WeakSet();
+        let asked = false;
+
+        const findNameField = () => {
+            const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const byPlaceholder = [...document.querySelectorAll('input[placeholder="Type here"]')].find(shown);
+            if (byPlaceholder) return byPlaceholder;
+            const texts = [...document.querySelectorAll('input[type="text"], input:not([type])')].filter(shown);
+            return texts.length === 1 ? texts[0] : null;
+        };
+
+        const toast = (msg, ms) => {
+            $('toast').textContent = msg;
+            $('toast').style.display = 'block';
+            clearTimeout(toast.t);
+            toast.t = setTimeout(() => { $('toast').style.display = 'none'; }, ms || 3000);
+        };
+
+        const typeName = async (field, name) => {
+            typedInto.add(field);
+            const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            const pause = ms => new Promise(r => setTimeout(r, ms));
+            field.focus();
+            setValue.call(field, '');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            let current = '';
+            for (const ch of name) {
+                field.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true, cancelable: true }));
+                current += ch;
+                setValue.call(field, current);
+                field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: ch }));
+                field.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true, cancelable: true }));
+                await pause(60 + Math.random() * 80);
+            }
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+            field.blur();
+            toast(field.value === name ? 'Name typed ✓ - now sign and swipe' : "Couldn't type your name - tap the box and type it");
+        };
+
+        const askName = async () => {
+            $('nameInput').value = await loadName();
+            $('namePanel').style.display = 'block';
+        };
+
+        $('nameSave').addEventListener('click', async () => {
+            const name = $('nameInput').value.replace(/\s+/g, ' ').trim();
+            if (!name) { $('nameInput').focus(); return; }
+            await saveName(name);
+            $('namePanel').style.display = 'none';
+            const field = findNameField();
+            if (field) typeName(field, name);
+            else toast('Name saved ✓ - it will be typed when the form shows the name box');
+        });
+        $('nameCancel').addEventListener('click', () => { $('namePanel').style.display = 'none'; });
+        $('nameBtn').addEventListener('click', askName);
+
+        // The name box shows up after the page's own scripts load, and again on a later visit
+        // to the form inside the same frame, so keep looking for as long as the page is open.
+        setInterval(async () => {
+            const field = findNameField();
+            if (!field || typedInto.has(field) || field.value) return;
+            typedInto.add(field);
+            const name = await loadName();
+            if (name) typeName(field, name);
+            else if (!asked) { asked = true; askName(); }
+        }, 800);
+    }
+
+    // ===== SAVED NAME (this phone only) =====
+    // GM.getValue in the iPhone Userscripts app, GM_getValue in Tampermonkey. Kept out of the
+    // script itself: the repo is public.
+
+    async function loadName() {
+        try { if (typeof GM !== 'undefined' && GM && typeof GM.getValue === 'function') return String(await GM.getValue(NAME_KEY, '') || ''); } catch (e) {}
+        try { if (typeof GM_getValue === 'function') return String(GM_getValue(NAME_KEY, '') || ''); } catch (e) {}
+        try { return localStorage.getItem(NAME_KEY) || ''; } catch (e) { return ''; }
+    }
+
+    async function saveName(name) {
+        try { if (typeof GM !== 'undefined' && GM && typeof GM.setValue === 'function') { await GM.setValue(NAME_KEY, name); return; } } catch (e) {}
+        try { if (typeof GM_setValue === 'function') { GM_setValue(NAME_KEY, name); return; } } catch (e) {}
+        try { localStorage.setItem(NAME_KEY, name); } catch (e) {}
+    }
+
+    // ===== LOBBY "ENTRY REQUEST" BUTTON (phones only) =====
+    // Clicks through the casino's own menus to the Entry Request form, like the AMOE recipes
+    // do on a PC. Each site's path is listed goal-first: every half second it clicks the
+    // furthest step it can see, so it picks up wherever you already are (menu open or not)
+    // and copes with the phone layout putting things in other places. Matching is by the
+    // button's text first, then the selectors the PC recipes recorded.
+
+    function lobbyButton() {
+        const host = location.hostname;
+        const SITES = [
+            { test: /chumbacasino\.com$/, steps: [
+                { name: 'Entry Request', text: ['Entry Request'], sel: ['#footer__entry-request'] }
+            ] },
+            { test: /globalpoker\.com$/, steps: [
+                { name: 'Click here', freePlayLink: true },
+                { name: 'Play for Free', text: ['Play for Free'] },
+                { name: 'Get Coins', text: ['Get Coins'], sel: ['#cashier-button'] }
+            ] },
+            { test: /luckylandcasino\.com$/, steps: [
+                { name: 'Entry Request', text: ['Entry Request'] },
+                { name: 'Settings', text: ['Settings'] },
+                { name: 'My Account', text: ['My Account'] },
+                { name: 'your account menu', sel: ['header button.h-\\[8cqh\\].absolute', 'button.h-\\[8cqh\\].absolute.w-full'],
+                  aria: /account|profile|avatar|menu/i }
+            ] }
+        ];
+        const site = SITES.find(s => s.test.test(host));
+        if (!site) return;
+
+        const norm = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const shown = el => {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return false;
+            const cs = getComputedStyle(el);
+            return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) !== 0;
+        };
+        const CLICKABLE = 'button, a, [role="button"], [role="tab"], [role="menuitem"], li';
+        // The smallest shown element whose whole text is one of `texts`
+        const byText = (texts, scope) => {
+            const want = texts.map(norm);
+            let best = null, bestArea = Infinity;
+            for (const el of (scope || document).querySelectorAll('button, a, [role="button"], [role="tab"], [role="menuitem"], li, span, div, p')) {
+                if (el.children.length > 4 || !want.includes(norm(el.textContent)) || !shown(el)) continue;
+                const r = el.getBoundingClientRect();
+                if (r.width * r.height < bestArea) { best = el; bestArea = r.width * r.height; }
+            }
+            return best && (best.closest(CLICKABLE) || best);
+        };
+        // Global Poker: the "Click here" link on the cashier's Play for Free page
+        const freePlayLink = () => {
+            const links = [...document.querySelectorAll('#cashier-dialog a, [role="dialog"] a')]
+                .filter(a => norm(a.textContent) === 'click here' && shown(a));
+            return links.find(a => /request|mail|postal|free/i.test((a.closest('p') || a).textContent)) ||
+                (links.length === 1 ? links[0] : null);
+        };
+        const findStep = step => {
+            if (step.freePlayLink) return freePlayLink();
+            if (step.text) { const el = byText(step.text); if (el) return el; }
+            for (const sel of (step.sel || [])) {
+                try { const el = [...document.querySelectorAll(sel)].find(shown); if (el) return el; } catch (e) {}
+            }
+            if (step.aria) {
+                return [...document.querySelectorAll('header button, header [role="button"], nav button')]
+                    .find(el => shown(el) && step.aria.test(el.getAttribute('aria-label') || el.title || '')) || null;
+            }
+            return null;
+        };
+        const formOpen = () => [...document.querySelectorAll('iframe')]
+            .some(f => /payments\.vgwgroup\.net\/postal-request/.test(f.src || ''));
+
+        // A tap the way a finger makes it: pointer + mouse + click, at the element's middle
+        const tap = el => {
+            el.scrollIntoView({ block: 'center', inline: 'center' });
+            const r = el.getBoundingClientRect();
+            const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+            const P = window.PointerEvent || MouseEvent;
+            el.dispatchEvent(new P('pointerdown', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
+            el.dispatchEvent(new MouseEvent('mousedown', o));
+            el.dispatchEvent(new P('pointerup', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
+            el.dispatchEvent(new MouseEvent('mouseup', o));
+            el.click();
+        };
+
+        const box = document.createElement('div');
+        const ui = box.attachShadow({ mode: 'open' });
+        ui.innerHTML = `
+            <style>
+                .wrap { position: fixed; left: 8px; bottom: 96px; z-index: 2147483647; display: flex;
+                        flex-direction: column; align-items: flex-start; gap: 6px;
+                        font: 600 14px/1.25 system-ui, Segoe UI, Arial, sans-serif; }
+                button { border: 0; border-radius: 18px; padding: 8px 14px; font: inherit; color: #fff;
+                         background: #1f6fd1; box-shadow: 0 2px 6px rgba(0,0,0,.35); opacity: .92; }
+                .msg { display: none; max-width: min(320px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 8px;
+                       background: #111827; color: #fff; font-weight: 400; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+            </style>
+            <div class="wrap"><div class="msg" id="msg"></div><button id="er">📝 Entry Request</button></div>`;
+        document.documentElement.appendChild(box);
+        const msg = (text, ms) => {
+            const m = ui.getElementById('msg');
+            m.textContent = text;
+            m.style.display = text ? 'block' : 'none';
+            clearTimeout(msg.t);
+            if (text && ms) msg.t = setTimeout(() => { m.style.display = 'none'; }, ms);
+        };
+
+        let running = false;
+        ui.getElementById('er').addEventListener('click', async () => {
+            if (running) return;
+            running = true;
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const clicks = new Map(), lastClick = new Map();
+            const started = Date.now();
+            let lastProgress = Date.now();
+            let goalClickedAt = 0;
+            msg('Opening Entry Request…');
+            try {
+                while (true) {
+                    if (formOpen()) { msg('Entry Request is open ✓', 4000); return; }
+                    if (goalClickedAt && Date.now() - goalClickedAt > 8000) { msg('Entry Request opened ✓', 4000); return; }
+                    if (Date.now() - started > 45000 || Date.now() - lastProgress > 10000) {
+                        const first = site.steps[site.steps.length - 1].name;
+                        msg(`Couldn't find the way there. Tap "${first}" yourself, then 📝 again.`, 12000);
+                        return;
+                    }
+                    // After the last tap, just wait for the form (tapping again could close it)
+                    if (goalClickedAt) { await sleep(500); continue; }
+                    let acted = false;
+                    for (let i = 0; i < site.steps.length; i++) {
+                        const step = site.steps[i];
+                        // A step tapped a moment ago is usually still showing while its menu opens:
+                        // tapping it again would close the menu
+                        if ((clicks.get(i) || 0) >= 3 || Date.now() - (lastClick.get(i) || 0) < 4000) continue;
+                        const el = findStep(step);
+                        if (!el) continue;
+                        clicks.set(i, (clicks.get(i) || 0) + 1);
+                        lastClick.set(i, Date.now());
+                        msg(`Tapping "${step.name}"…`);
+                        tap(el);
+                        if (i === 0 && !goalClickedAt) goalClickedAt = Date.now();
+                        lastProgress = Date.now();
+                        acted = true;
+                        break;
+                    }
+                    await sleep(acted ? 1500 : 500);
+                }
+            } finally {
+                running = false;
+            }
+        });
+    }
 })();
