@@ -1,19 +1,21 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.0.1
+// @version      1.0.2
 // @description  On the Chumba (VGW) Entry Request scratch card, a button at the top copies the card's text (games, code, statement) to the clipboard, formatted, without scratching
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @updateURL    https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js
 // @downloadURL  https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js
 // @run-at       document-idle
 // @grant        GM_setClipboard
+// @grant        GM.setClipboard
 // ==/UserScript==
 
 // The Entry Request card is a cross-origin iframe (payments.vgwgroup.net) inside the
 // casino lobby. Its text is already in the page under the scratch-off layer, so this
 // reads it straight from the DOM. Tampermonkey runs this inside that iframe, which is
 // why the button shows at the top of the card's frame, not the top of the lobby.
+// Also works on iPhone/iPad in Safari with the free "Userscripts" app.
 
 (function () {
     'use strict';
@@ -69,14 +71,37 @@
 
     const $ = id => root.getElementById(id);
 
-    function copy(text) {
-        try {
-            GM_setClipboard(text, 'text');
-            return true;
-        } catch (e) {
-            return false;
-        }
+    // Tampermonkey has GM_setClipboard; the iPhone Userscripts app (Safari) has GM.setClipboard.
+    // The plain-page copy runs first, while the tap still counts as the user's own action.
+    function pageCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+        document.documentElement.appendChild(ta);
+        ta.focus();
+        ta.setSelectionRange(0, text.length);
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) {}
+        ta.remove();
+        return ok;
     }
+
+    async function copy(text) {
+        if (typeof GM_setClipboard === 'function') {
+            try { GM_setClipboard(text, 'text'); return true; } catch (e) {}
+        }
+        if (pageCopy(text)) return true;
+        if (typeof GM !== 'undefined' && GM && typeof GM.setClipboard === 'function') {
+            try { await GM.setClipboard(text); return true; } catch (e) {}
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+        }
+        return false;
+    }
+
+    const COPY_FAILED = 'Copy failed - select the text above and copy it';
 
     function show(text, status, isError) {
         $('text').textContent = text;
@@ -86,18 +111,22 @@
         $('panel').style.display = 'block';
     }
 
-    $('go').addEventListener('click', () => {
+    $('go').addEventListener('click', async () => {
         const text = extractCardText();
         if (!text) {
             show('No card text found on this page yet. Wait for the card to load, then try again.', '', true);
             return;
         }
-        show(text, copy(text) ? 'Copied ✓' : 'Copy failed - select the text and press Ctrl+C', false);
+        show(text, 'Copying…', false);
+        const ok = await copy(text);
+        $('status').textContent = ok ? 'Copied ✓' : COPY_FAILED;
+        $('status').className = 'status' + (ok ? '' : ' err');
     });
 
-    $('copy').addEventListener('click', () => {
-        const text = $('text').textContent;
-        $('status').textContent = copy(text) ? 'Copied ✓' : 'Copy failed - select the text and press Ctrl+C';
+    $('copy').addEventListener('click', async () => {
+        const ok = await copy($('text').textContent);
+        $('status').textContent = ok ? 'Copied ✓' : COPY_FAILED;
+        $('status').className = 'status' + (ok ? '' : ' err');
     });
 
     $('close').addEventListener('click', () => { $('panel').style.display = 'none'; });
