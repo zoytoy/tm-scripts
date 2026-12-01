@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.0.4
+// @version      1.0.5
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @updateURL    https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js
@@ -9,6 +9,8 @@
 // @run-at       document-idle
 // @grant        GM_setClipboard
 // @grant        GM.setClipboard
+// @grant        GM_openInTab
+// @grant        GM.openInTab
 // ==/UserScript==
 
 // The Entry Request card is a cross-origin iframe (payments.vgwgroup.net) inside the
@@ -172,11 +174,18 @@
         }
         const copying = copy(text);
         const url = COMPOSER + '#card=' + encodeURIComponent(text);
-        const win = window.open(url, '_blank');
+        // The extension's own "open a new tab" always makes a fresh tab; Safari's window.open
+        // from inside the card's frame sometimes replaced another open tab instead.
+        let win = null;
+        try {
+            if (typeof GM !== 'undefined' && GM && typeof GM.openInTab === 'function') { GM.openInTab(url, false); win = true; }
+            else if (typeof GM_openInTab === 'function') { GM_openInTab(url, { active: true, insert: true }); win = true; }
+        } catch (e) { win = null; }
+        if (!win) win = window.open(url, '_blank');
         show(text, '', false);
         const way = await copying;
         if (win) {
-            try { win.opener = null; } catch (e) {}
+            try { if (win !== true) win.opener = null; } catch (e) {}
             $('status').textContent = (way ? 'Copied ✓ · ' : '') + 'Print page opened';
             $('status').className = 'status';
         } else {
