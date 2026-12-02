@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.1.0
+// @version      1.2.0
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer. On a phone it also adds an "Entry Request" button to those lobbies that opens the form, and types your saved full name into it.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://lobby.chumbacasino.com/*
@@ -30,7 +30,8 @@
 //
 // "Print card" opens the Handwriting Composer (a server on the home network) with the card
 // text; the composer asks once per phone whose handwriting to use, writes the 4x6 card and
-// prints it. Only works on the same Wi-Fi as that server.
+// prints it. Only works on the same Wi-Fi as that server. Each home runs its own (the
+// card-print-kit in the SC Collector repo); the gear button sets which one this phone uses.
 //
 // Phones only (iPhone / iPad / Android), the way the SC Collector extension does it on a PC:
 // - In the Chumba / LuckyLand / Global Poker lobby, a "📝 Entry Request" button clicks through
@@ -42,8 +43,10 @@
 (function () {
     'use strict';
 
-    const COMPOSER = 'http://192.168.0.17:4173/';
+    // Scott's composer. Other homes run their own and set its address with the gear button.
+    const DEFAULT_COMPOSER = 'http://192.168.0.17:4173/';
     const NAME_KEY = 'entryRequestFullName';
+    const COMPOSER_KEY = 'composerUrl';
 
     const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -109,7 +112,17 @@
                      z-index: 2147483647; background: #15803d; color: #fff; border-radius: 6px; padding: 8px 14px;
                      font: 600 14px/1.2 system-ui, Segoe UI, Arial, sans-serif; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
         </style>
-        <div class="bar"><button id="go">📋 Extract Entry Text</button> <button id="print" class="print">🖨 Print card</button> <button id="nameBtn" class="ghost" style="display:none">✍️ Name</button></div>
+        <div class="bar"><button id="go">📋 Extract Entry Text</button> <button id="print" class="print">🖨 Print card</button> <button id="nameBtn" class="ghost" style="display:none">✍️ Name</button> <button id="gear" class="ghost" title="Print server address">⚙</button></div>
+        <div class="name" id="gearPanel">
+            <b>Print server address</b><br>
+            <span style="font-size:13px;color:#4b5563">The Card Print server on this home's PC, e.g. 192.168.1.50 (its setup shows the address). Saved on this phone only.</span>
+            <input id="gearInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false">
+            <div class="row">
+                <button id="gearSave">Save</button>
+                <button id="gearCancel" class="ghost">Cancel</button>
+                <span class="status" id="gearStatus"></span>
+            </div>
+        </div>
         <div class="name" id="namePanel">
             <b>Your full name, as it appears on your ID</b><br>
             <span style="font-size:13px;color:#4b5563">Saved on this phone only, and typed into the Entry Request form for you.</span>
@@ -208,6 +221,39 @@
         t.style.height = t.scrollHeight + 'px';
     }
 
+    // ===== PRINT SERVER ADDRESS (per phone) =====
+    // Read when the page loads: the Print tap has to open its tab before any await.
+    let composerUrl = DEFAULT_COMPOSER;
+    loadValue(COMPOSER_KEY).then(v => { if (v) composerUrl = v; });
+
+    // "192.168.1.50" -> "http://192.168.1.50:4173/"
+    function normalizeComposer(raw) {
+        let v = String(raw || '').trim();
+        if (!v) return '';
+        if (!/^https?:\/\//i.test(v)) v = 'http://' + v;
+        try {
+            const u = new URL(v);
+            if (!u.port && u.protocol === 'http:') u.port = '4173';
+            return u.origin + '/';
+        } catch (e) { return ''; }
+    }
+
+    $('gear').addEventListener('click', () => {
+        $('gearInput').value = composerUrl.replace(/^http:\/\//, '').replace(/:4173\/$/, '').replace(/\/$/, '');
+        $('gearStatus').textContent = '';
+        $('gearPanel').style.display = 'block';
+    });
+    $('gearCancel').addEventListener('click', () => { $('gearPanel').style.display = 'none'; });
+    $('gearSave').addEventListener('click', async () => {
+        const raw = $('gearInput').value;
+        const url = raw.trim() ? normalizeComposer(raw) : DEFAULT_COMPOSER;
+        if (!url) { $('gearStatus').textContent = "That isn't an address"; $('gearStatus').className = 'status err'; return; }
+        composerUrl = url;
+        await saveValue(COMPOSER_KEY, url === DEFAULT_COMPOSER ? '' : url);
+        $('gearPanel').style.display = 'none';
+        if (IS_PHONE) toastMsg('Print server: ' + url);
+    });
+
     // Copies the text too, then opens the composer's print page with the text in the #hash
     // (the hash never reaches the server's logs). Both start inside the tap: the copy's
     // first try and window.open run before any await, which iPhone Safari requires.
@@ -218,7 +264,7 @@
             return;
         }
         const copying = copy(text);
-        const url = COMPOSER + '#card=' + encodeURIComponent(text);
+        const url = composerUrl + '#card=' + encodeURIComponent(text);
         // The extension's own "open a new tab" always makes a fresh tab; Safari's window.open
         // from inside the card's frame sometimes replaced another open tab instead.
         let win = null;
@@ -258,6 +304,13 @@
     $('select').addEventListener('click', selectAll);
 
     $('close').addEventListener('click', () => { $('panel').style.display = 'none'; });
+
+    function toastMsg(msg) {
+        $('toast').textContent = msg;
+        $('toast').style.display = 'block';
+        clearTimeout(toastMsg.t);
+        toastMsg.t = setTimeout(() => { $('toast').style.display = 'none'; }, 3000);
+    }
 
     // ===== TYPE YOUR NAME INTO THE FORM (phones only) =====
     // Same field and same typing as the extension's typeSavedText step on a PC: the box with
@@ -334,21 +387,24 @@
         }, 800);
     }
 
-    // ===== SAVED NAME (this phone only) =====
+    // ===== SAVED SETTINGS (this phone only): your name, the print server address =====
     // GM.getValue in the iPhone Userscripts app, GM_getValue in Tampermonkey. Kept out of the
     // script itself: the repo is public.
 
-    async function loadName() {
-        try { if (typeof GM !== 'undefined' && GM && typeof GM.getValue === 'function') return String(await GM.getValue(NAME_KEY, '') || ''); } catch (e) {}
-        try { if (typeof GM_getValue === 'function') return String(GM_getValue(NAME_KEY, '') || ''); } catch (e) {}
-        try { return localStorage.getItem(NAME_KEY) || ''; } catch (e) { return ''; }
+    async function loadValue(key) {
+        try { if (typeof GM !== 'undefined' && GM && typeof GM.getValue === 'function') return String(await GM.getValue(key, '') || ''); } catch (e) {}
+        try { if (typeof GM_getValue === 'function') return String(GM_getValue(key, '') || ''); } catch (e) {}
+        try { return localStorage.getItem(key) || ''; } catch (e) { return ''; }
     }
 
-    async function saveName(name) {
-        try { if (typeof GM !== 'undefined' && GM && typeof GM.setValue === 'function') { await GM.setValue(NAME_KEY, name); return; } } catch (e) {}
-        try { if (typeof GM_setValue === 'function') { GM_setValue(NAME_KEY, name); return; } } catch (e) {}
-        try { localStorage.setItem(NAME_KEY, name); } catch (e) {}
+    async function saveValue(key, value) {
+        try { if (typeof GM !== 'undefined' && GM && typeof GM.setValue === 'function') { await GM.setValue(key, value); return; } } catch (e) {}
+        try { if (typeof GM_setValue === 'function') { GM_setValue(key, value); return; } } catch (e) {}
+        try { localStorage.setItem(key, value); } catch (e) {}
     }
+
+    function loadName() { return loadValue(NAME_KEY); }
+    function saveName(name) { return saveValue(NAME_KEY, name); }
 
     // ===== LOBBY "ENTRY REQUEST" BUTTON (phones only) =====
     // Clicks through the casino's own menus to the Entry Request form, like the AMOE recipes

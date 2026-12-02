@@ -91,5 +91,7 @@ On the post's page: Tampermonkey menu -> "Add this post's poster/page". It pushe
   On a phone (only - on a PC the SC Collector extension does this), the lobbies of Chumba, LuckyLand and Global Poker get a
   **📝 Entry Request** button (bottom left) that taps through the site's menus to the Entry Request form. On the form, the
   name box is filled with your full name: asked the first time, saved on that phone only (never in the script), changed
-  with the **✍️ Name** button. You still sign and swipe yourself. In Settings -> Apps -> Safari -> Extensions -> Userscripts,
+  with the **✍️ Name** button. You still sign and swipe yourself.
+  **⚙ (print server address):** Print card goes to Scott's composer unless a phone sets its own home's Card Print
+  server here (the `card-print-kit` installer in the SC Collector repo prints the address to enter). In Settings -> Apps -> Safari -> Extensions -> Userscripts,
   allow it on those casino sites too.
