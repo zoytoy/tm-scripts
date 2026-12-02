@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.2.0
+// @version      1.3.0
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer. On a phone it also adds an "Entry Request" button to those lobbies that opens the form, and types your saved full name into it.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://lobby.chumbacasino.com/*
@@ -32,6 +32,8 @@
 // text; the composer asks once per phone whose handwriting to use, writes the 4x6 card and
 // prints it. Only works on the same Wi-Fi as that server. Each home runs its own (the
 // card-print-kit in the SC Collector repo); the gear button sets which one this phone uses.
+// On a PC it opens the server on that PC itself (localhost:4173) unless the gear says
+// otherwise, e.g. a PC printing to Scott's printer over Remote Desktop.
 //
 // Phones only (iPhone / iPad / Android), the way the SC Collector extension does it on a PC:
 // - In the Chumba / LuckyLand / Global Poker lobby, a "📝 Entry Request" button clicks through
@@ -43,14 +45,16 @@
 (function () {
     'use strict';
 
-    // Scott's composer. Other homes run their own and set its address with the gear button.
-    const DEFAULT_COMPOSER = 'http://192.168.0.17:4173/';
     const NAME_KEY = 'entryRequestFullName';
     const COMPOSER_KEY = 'composerUrl';
 
     const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const IS_PHONE = IS_IOS || /Android/i.test(navigator.userAgent);
+
+    // Where Print card goes when the gear hasn't been set: phones use Scott's composer, a PC
+    // uses the one running on itself. Other homes set their own address with the gear button.
+    const DEFAULT_COMPOSER = IS_PHONE ? 'http://192.168.0.17:4173/' : 'http://localhost:4173/';
 
     if (location.hostname !== 'payments.vgwgroup.net') {
         if (IS_PHONE && window === window.top) lobbyButton();
@@ -115,7 +119,7 @@
         <div class="bar"><button id="go">📋 Extract Entry Text</button> <button id="print" class="print">🖨 Print card</button> <button id="nameBtn" class="ghost" style="display:none">✍️ Name</button> <button id="gear" class="ghost" title="Print server address">⚙</button></div>
         <div class="name" id="gearPanel">
             <b>Print server address</b><br>
-            <span style="font-size:13px;color:#4b5563">The Card Print server on this home's PC, e.g. 192.168.1.50 (its setup shows the address). Saved on this phone only.</span>
+            <span style="font-size:13px;color:#4b5563">The Card Print server, e.g. 192.168.1.50 (its setup shows the address). On a PC, localhost means this PC. Blank = the default. Saved on this device only.</span>
             <input id="gearInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false">
             <div class="row">
                 <button id="gearSave">Save</button>

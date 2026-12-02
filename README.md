@@ -93,5 +93,5 @@ On the post's page: Tampermonkey menu -> "Add this post's poster/page". It pushe
   name box is filled with your full name: asked the first time, saved on that phone only (never in the script), changed
   with the **✍️ Name** button. You still sign and swipe yourself.
   **⚙ (print server address):** Print card goes to Scott's composer unless a phone sets its own home's Card Print
-  server here (the `card-print-kit` installer in the SC Collector repo prints the address to enter). In Settings -> Apps -> Safari -> Extensions -> Userscripts,
+  server here (the `card-print-kit` installer in the SC Collector repo prints the address to enter). On a PC (Tampermonkey) it goes to `localhost:4173`, the Card Print server on that PC itself (`cardprint.ps1 install -RemoteDesktop` prints on a printer forwarded over Remote Desktop); enter `192.168.0.17` in the gear to use Scott's instead. In Settings -> Apps -> Safari -> Extensions -> Userscripts,
   allow it on those casino sites too.
