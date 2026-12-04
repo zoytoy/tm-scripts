@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.3.0
+// @version      1.3.1
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer. On a phone it also adds an "Entry Request" button to those lobbies that opens the form, and types your saved full name into it.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://lobby.chumbacasino.com/*
@@ -82,17 +82,18 @@
     const root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `
         <style>
-            .bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2147483647;
+            .bar { position: fixed; top: var(--bar-top, 8px); left: 50%; transform: translateX(-50%); z-index: 2147483647;
                    font: 600 14px/1.2 system-ui, Segoe UI, Arial, sans-serif; }
             button { cursor: pointer; border: 0; border-radius: 6px; padding: 8px 14px; font: inherit;
                      color: #fff; background: #1f6fd1; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
             button:hover { background: #185bb0; }
             button.ghost { background: #6b7280; }
             button.print { background: #15803d; }
+            button.move { cursor: ns-resize; touch-action: none; padding: 8px 10px; }
             .bar { display: flex; gap: 8px; white-space: nowrap; flex-wrap: wrap; justify-content: center;
                    width: max-content; max-width: calc(100vw - 16px); }
             .open { display: none; margin-top: 8px; font-weight: 600; color: #1f6fd1; }
-            .panel { display: none; position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+            .panel { display: none; position: fixed; top: var(--panel-top, 52px); left: 50%; transform: translateX(-50%);
                      width: min(520px, calc(100vw - 24px)); z-index: 2147483647; box-sizing: border-box;
                      background: #fffbea; color: #222; border: 1px solid #e8dca8; border-radius: 8px;
                      padding: 16px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
@@ -104,7 +105,7 @@
             .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
             .status { font-size: 13px; color: #15803d; margin-left: auto; }
             .status.err { color: #b91c1c; }
-            .name { display: none; position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+            .name { display: none; position: fixed; top: var(--panel-top, 52px); left: 50%; transform: translateX(-50%);
                     width: min(420px, calc(100vw - 24px)); z-index: 2147483647; box-sizing: border-box;
                     background: #eef6ff; color: #222; border: 1px solid #b6d4f5; border-radius: 8px;
                     padding: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
@@ -112,11 +113,11 @@
             .name input { display: block; width: 100%; box-sizing: border-box; margin: 8px 0 10px;
                           padding: 8px 10px; border: 1px solid #9ca3af; border-radius: 6px;
                           font: 400 16px/1.3 system-ui, Segoe UI, Arial, sans-serif; color: #111; background: #fff; }
-            .toast { display: none; position: fixed; top: 52px; left: 50%; transform: translateX(-50%);
+            .toast { display: none; position: fixed; top: var(--panel-top, 52px); left: 50%; transform: translateX(-50%);
                      z-index: 2147483647; background: #15803d; color: #fff; border-radius: 6px; padding: 8px 14px;
                      font: 600 14px/1.2 system-ui, Segoe UI, Arial, sans-serif; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
         </style>
-        <div class="bar"><button id="go">📋 Extract Entry Text</button> <button id="print" class="print">🖨 Print card</button> <button id="nameBtn" class="ghost" style="display:none">✍️ Name</button> <button id="gear" class="ghost" title="Print server address">⚙</button></div>
+        <div class="bar"><button id="go">📋 Extract Entry Text</button> <button id="print" class="print">🖨 Print card</button> <button id="nameBtn" class="ghost" style="display:none">✍️ Name</button> <button id="gear" class="ghost" title="Print server address">⚙</button> <button id="move" class="ghost move" title="Drag up or down to move these buttons">⇕</button></div>
         <div class="name" id="gearPanel">
             <b>Print server address</b><br>
             <span style="font-size:13px;color:#4b5563">The Card Print server, e.g. 192.168.1.50 (its setup shows the address). On a PC, localhost means this PC. Blank = the default. Saved on this device only.</span>
@@ -150,6 +151,42 @@
     document.documentElement.appendChild(host);
 
     const $ = id => root.getElementById(id);
+
+    // ===== WHERE THE BUTTONS SIT =====
+    // iPhone / iPad (Safari, Userscripts app) only: they start lower down the card (on a larger or
+    // zoomed-in screen the very top was out of sight), and the ⇕ button drags them up or down; the
+    // spot is remembered on this device. A PC (Tampermonkey) keeps them at the top, no ⇕.
+    const BAR_TOP_KEY = 'barTop';
+    const DEFAULT_BAR_TOP = IS_IOS ? 120 : 8;
+    if (!IS_IOS) $('move').style.display = 'none';
+    let barTop = DEFAULT_BAR_TOP;
+
+    function placeBar(top) {
+        const bar = root.querySelector('.bar');
+        const maxTop = Math.max(0, window.innerHeight - bar.offsetHeight - 4);
+        barTop = Math.round(Math.min(Math.max(0, top), maxTop));
+        host.style.setProperty('--bar-top', barTop + 'px');
+        host.style.setProperty('--panel-top', (barTop + bar.offsetHeight + 8) + 'px');
+    }
+    if (IS_IOS) {   // a PC keeps the stylesheet's own spots (top 8px, panels at 52px)
+        placeBar(barTop);
+        loadValue(BAR_TOP_KEY).then(v => { const n = parseInt(v, 10); if (!isNaN(n)) placeBar(n); });
+        window.addEventListener('resize', () => placeBar(barTop));
+    }
+
+    (() => {
+        const handle = $('move');
+        let startY = 0, startTop = 0, dragging = false;
+        handle.addEventListener('pointerdown', e => {
+            dragging = true; startY = e.clientY; startTop = barTop;
+            handle.setPointerCapture(e.pointerId);
+            e.preventDefault();
+        });
+        handle.addEventListener('pointermove', e => { if (dragging) placeBar(startTop + e.clientY - startY); });
+        const end = () => { if (!dragging) return; dragging = false; saveValue(BAR_TOP_KEY, String(barTop)); };
+        handle.addEventListener('pointerup', end);
+        handle.addEventListener('pointercancel', end);
+    })();
 
     // Copy through a hidden textarea in the page. iPhone Safari won't select text in a
     // readonly textarea, so it is left editable (inputmode=none keeps the keyboard away)
