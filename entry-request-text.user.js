@@ -1,14 +1,16 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.3.1
-// @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer. On a phone it also adds an "Entry Request" button to those lobbies that opens the form, and types your saved full name into it.
+// @version      1.4.0
+// @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer. On a phone it also logs in for you (Google or email, asked once per site), opens the Entry Request form right after a login (or with its "Entry Request" button), and types your saved full name into it.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://lobby.chumbacasino.com/*
+// @match        https://login.chumbacasino.com/*
 // @match        https://play.globalpoker.com/*
+// @match        https://login.auth.poker/*
 // @match        https://luckylandcasino.com/*
-// @match        https://www.luckylandcasino.com/*
-// @match        https://play.luckylandcasino.com/*
+// @match        https://*.luckylandcasino.com/*
+// @match        https://accounts.google.com/*
 // @updateURL    https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js
 // @downloadURL  https://raw.githubusercontent.com/zoytoy/tm-scripts/main/entry-request-text.user.js
 // @run-at       document-idle
@@ -39,7 +41,11 @@
 // - In the Chumba / LuckyLand / Global Poker lobby, a "📝 Entry Request" button clicks through
 //   the site's own menus to the Entry Request form.
 // - On the form, the full name saved on this phone (asked the first time) is typed into the
-//   "Type here" box. You still sign and swipe yourself.
+//   "Type here" box. You still sign and swipe yourself (the signature box only takes real
+//   touches - it is the form's human check).
+// - On the login page it logs in for you: asked once per site, Google (which account) or
+//   email + password, kept on this phone only. Right after a login the lobby goes on to the
+//   Entry Request form by itself.
 // Not on a PC: there the extension types the name itself, and two typists would garble it.
 
 (function () {
@@ -47,6 +53,12 @@
 
     const NAME_KEY = 'entryRequestFullName';
     const COMPOSER_KEY = 'composerUrl';
+    // Phone login (see LOG IN FOR YOU): login_<site> holds the saved login; these are notes
+    // between pages: when the login page was seen, when a login was last tried, and which
+    // Google account to pick on Google's page
+    const JUST_LOGGED_IN = 'justLoggedIn_';
+    const LOGIN_TRY = 'loginTry_';
+    const GOOGLE_PICK = 'googlePick';
 
     const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -56,8 +68,12 @@
     // uses the one running on itself. Other homes set their own address with the gear button.
     const DEFAULT_COMPOSER = IS_PHONE ? 'http://192.168.0.17:4173/' : 'http://localhost:4173/';
 
+    if (location.hostname === 'accounts.google.com') {
+        if (IS_PHONE && window === window.top) googleAccountPick();
+        return;
+    }
     if (location.hostname !== 'payments.vgwgroup.net') {
-        if (IS_PHONE && window === window.top) lobbyButton();
+        if (IS_PHONE && window === window.top) { loginHelper(); lobbyButton(); }
         return;
     }
 
@@ -396,7 +412,16 @@
             }
             field.dispatchEvent(new Event('change', { bubbles: true }));
             field.blur();
-            toast(field.value === name ? 'Name typed ✓ - now sign and swipe' : "Couldn't type your name - tap the box and type it");
+            toast(field.value === name ? 'Name typed ✓ - now sign and swipe' : "Couldn't type your name - tap the box and type it", 6000);
+            // Point at the signature box. Signing stays a real finger: the pad checks for real
+            // touches (isTrusted) as its human check, so a script can't sign for you here.
+            const sign = [...document.querySelectorAll('button, a, div, span, p')]
+                .find(el => el.children.length < 3 && /^click here to (write|sign) your name/i.test((el.textContent || '').trim()));
+            if (sign) {
+                sign.scrollIntoView({ block: 'center' });
+                sign.style.outline = '3px solid #f59e0b';
+                sign.style.outlineOffset = '3px';
+            }
         };
 
         const askName = async () => {
@@ -553,7 +578,7 @@
         };
 
         let running = false;
-        ui.getElementById('er').addEventListener('click', async () => {
+        const walk = async () => {
             if (running) return;
             running = true;
             const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -595,6 +620,280 @@
             } finally {
                 running = false;
             }
+        };
+        ui.getElementById('er').addEventListener('click', walk);
+
+        // Right after a login (this script's or your own) the lobby goes straight on to the
+        // form, once: the login page leaves a note (see loginHelper) that this picks up.
+        (async () => {
+            const key = siteKeyFor(host);
+            if (!key) return;
+            if (/^login\./.test(host)) return;
+            const since = Number(await loadValue(JUST_LOGGED_IN + key)) || 0;
+            if (!since || Date.now() - since > 5 * 60000) return;
+            await new Promise(r => setTimeout(r, 4000)); // let the lobby and its pop-ups settle
+            // Still on a login page (wrong password, Google not finished): not logged in yet
+            if ([...document.querySelectorAll('input[type="password"]')].some(isShown)) return;
+            await saveValue(JUST_LOGGED_IN + key, '');
+            await saveValue(LOGIN_TRY + key, '');
+            msg('Logged in ✓ - opening Entry Request…', 4000);
+            walk();
+        })();
+    }
+
+    // ===== LOG IN FOR YOU (phones only) =====
+    // On the site's login page, the first time: "How do you log in to <site>?" Google (the
+    // Google email, to pick the account) or email + password. Kept on this phone only
+    // (Userscripts app storage, like the full name), never in this public script. After that,
+    // every login page fills in and presses Log in by itself, or for Google presses the Google
+    // button and picks the account on Google's page. The 🔑 button changes or forgets it.
+    // Chumba / LuckyLand put Google's own button in a Google frame that only a real tap opens,
+    // so there it points at the button and the account is picked after your tap.
+    // A login that comes straight back to the login page isn't retried for 2 minutes, so a
+    // changed password can't make it loop. After any login, the lobby opens Entry Request.
+
+    function siteKeyFor(host) {
+        if (/chumbacasino\.com$/.test(host)) return 'chumba';
+        if (/luckylandcasino\.com$/.test(host)) return 'luckyland';
+        if (/globalpoker\.com$|(^|\.)auth\.poker$/.test(host)) return 'globalpoker';
+        return null;
+    }
+
+    function loginHelper() {
+        const key = siteKeyFor(location.hostname);
+        if (!key) return;
+        const SITE_NAME = { chumba: 'Chumba', luckyland: 'LuckyLand', globalpoker: 'Global Poker' }[key];
+        const STORE = 'login_' + key;
+
+        const box = document.createElement('div');
+        const ui = box.attachShadow({ mode: 'open' });
+        ui.innerHTML = `
+            <style>
+                * { box-sizing: border-box; }
+                .wrap { position: fixed; left: 8px; bottom: 150px; z-index: 2147483647; display: flex; flex-direction: column;
+                        align-items: flex-start; gap: 6px; font: 600 14px/1.3 system-ui, Segoe UI, Arial, sans-serif; }
+                button { border: 0; border-radius: 18px; padding: 8px 14px; font: inherit; color: #fff; background: #1f6fd1;
+                         box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+                button.alt { background: #4b5563; }
+                .msg { display: none; max-width: min(320px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 8px;
+                       background: #111827; color: #fff; font-weight: 400; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+                .panel { display: none; position: fixed; left: 50%; top: 12%; transform: translateX(-50%); z-index: 2147483647;
+                         width: min(340px, calc(100vw - 24px)); padding: 14px; border-radius: 12px; background: #fff; color: #111827;
+                         box-shadow: 0 8px 30px rgba(0,0,0,.45); font: 400 15px/1.35 system-ui, Segoe UI, Arial, sans-serif; }
+                .panel h3 { margin: 0 0 8px; font-size: 16px; }
+                .panel label { display: block; margin: 8px 0 2px; font-size: 13px; color: #374151; }
+                .panel input[type=email], .panel input[type=password], .panel input[type=text] { width: 100%; padding: 9px 10px;
+                         border: 1px solid #9ca3af; border-radius: 8px; font-size: 16px; }
+                .choice { display: flex; gap: 8px; margin: 6px 0 4px; }
+                .choice button { flex: 1; background: #e5e7eb; color: #111827; box-shadow: none; }
+                .choice button.on { background: #1f6fd1; color: #fff; }
+                .row { display: flex; gap: 8px; margin-top: 12px; justify-content: flex-end; }
+                .note { font-size: 12px; color: #6b7280; margin-top: 8px; }
+            </style>
+            <div class="wrap"><div class="msg" id="msg"></div><button id="key" class="alt" style="display:none">🔑 Login</button></div>
+            <div class="panel" id="panel">
+                <h3>How do you log in to ${SITE_NAME}?</h3>
+                <div class="choice"><button id="tGoogle">Google</button><button id="tEmail">Email</button></div>
+                <div id="fGoogle" style="display:none">
+                    <label>Your Google email (to pick the account)</label>
+                    <input type="email" id="gEmail" autocomplete="off" autocapitalize="off" spellcheck="false">
+                </div>
+                <div id="fEmail" style="display:none">
+                    <label>${SITE_NAME} email</label>
+                    <input type="email" id="eEmail" autocomplete="off" autocapitalize="off" spellcheck="false">
+                    <label>${SITE_NAME} password</label>
+                    <input type="password" id="ePass" autocomplete="off">
+                </div>
+                <div class="note">Saved on this phone only. Logs in by itself from now on; 🔑 changes it.</div>
+                <div class="row"><button class="alt" id="forget">Forget</button><button class="alt" id="cancel">Cancel</button><button id="save">Save &amp; log in</button></div>
+            </div>`;
+        document.documentElement.appendChild(box);
+        const $l = id => ui.getElementById(id);
+        const msg = (text, ms) => {
+            const m = $l('msg');
+            m.textContent = text;
+            m.style.display = text ? 'block' : 'none';
+            clearTimeout(msg.t);
+            if (text && ms) msg.t = setTimeout(() => { m.style.display = 'none'; }, ms);
+        };
+
+        const loadLogin = async () => { try { return JSON.parse(await loadValue(STORE) || 'null'); } catch (e) { return null; } };
+        let type = '';
+        const pick = t => {
+            type = t;
+            $l('tGoogle').classList.toggle('on', t === 'google');
+            $l('tEmail').classList.toggle('on', t === 'email');
+            $l('fGoogle').style.display = t === 'google' ? '' : 'none';
+            $l('fEmail').style.display = t === 'email' ? '' : 'none';
+        };
+        $l('tGoogle').addEventListener('click', () => pick('google'));
+        $l('tEmail').addEventListener('click', () => pick('email'));
+        const openPanel = async () => {
+            const saved = await loadLogin();
+            pick(saved ? saved.type : '');
+            $l('gEmail').value = saved && saved.type === 'google' ? saved.email : '';
+            $l('eEmail').value = saved && saved.type === 'email' ? saved.email : '';
+            $l('ePass').value = saved && saved.type === 'email' ? saved.password : '';
+            $l('panel').style.display = 'block';
+        };
+        $l('key').addEventListener('click', openPanel);
+        $l('cancel').addEventListener('click', () => { $l('panel').style.display = 'none'; });
+        $l('forget').addEventListener('click', async () => {
+            await saveValue(STORE, '');
+            $l('panel').style.display = 'none';
+            msg(`Saved ${SITE_NAME} login forgotten`, 4000);
         });
+        $l('save').addEventListener('click', async () => {
+            let saved;
+            if (type === 'google') {
+                const email = $l('gEmail').value.trim();
+                if (!email) { $l('gEmail').focus(); return; }
+                saved = { type, email };
+            } else if (type === 'email') {
+                const email = $l('eEmail').value.trim(), password = $l('ePass').value;
+                if (!email) { $l('eEmail').focus(); return; }
+                if (!password) { $l('ePass').focus(); return; }
+                saved = { type, email, password };
+            } else return;
+            await saveValue(STORE, JSON.stringify(saved));
+            await saveValue(LOGIN_TRY + key, ''); // a fresh login: try it now
+            $l('panel').style.display = 'none';
+            attempted = false;
+        });
+
+        const findLogin = () => {
+            const pw = [...document.querySelectorAll('input[type="password"]')].find(isShown);
+            if (!pw) return null;
+            const scope = pw.form || document;
+            const email = [...scope.querySelectorAll('input[type="email"], input[name="email"], input[name="username"], input[autocomplete="username"]')].find(isShown);
+            const submit = [...scope.querySelectorAll('button, input[type="submit"]')]
+                .find(b => isShown(b) && /^(log ?in|sign ?in)\b/.test(normText(b.textContent || b.value)));
+            return email ? { pw, email, submit } : null;
+        };
+        // Google: a plain link/button (Global Poker) can be pressed; Google's own button
+        // (Chumba, LuckyLand) is a frame from accounts.google.com that only opens on a real tap
+        const findGoogle = () => {
+            const link = [...document.querySelectorAll('a[data-provider="google-oauth2"], button, a, [role="button"]')]
+                .find(el => isShown(el) && (el.getAttribute('data-provider') === 'google-oauth2' ||
+                    /^(continue|sign in|log in) with google$/.test(normText(el.textContent))));
+            if (link) return { link };
+            const frame = [...document.querySelectorAll('iframe')].find(f => /accounts\.google\.com\/gsi\/button/.test(f.src || '') && isShown(f));
+            return frame ? { frame } : null;
+        };
+        const fill = (input, value) => {
+            const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            input.focus();
+            setValue.call(input, value);
+            input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+            input.blur();
+        };
+
+        // LuckyLand's front page, logged out: LOG IN leads to the login page
+        const frontPageLogIn = () => /^(www\.)?luckylandcasino\.com$/.test(location.hostname)
+            ? [...document.querySelectorAll('a, button')].find(el => isShown(el) && normText(el.textContent) === 'log in')
+            : null;
+
+        let attempted = false, asked = false, notedLoginPage = false;
+        const started = Date.now();
+        const tick = async () => {
+            if (Date.now() - started > 3 * 60000) return clearInterval(timer);
+            if ($l('panel').style.display === 'block') return;
+            const form = findLogin();
+            const front = !form && frontPageLogIn();
+            if (!form && !front) return;
+            $l('key').style.display = '';
+            if (form && !notedLoginPage) {
+                // Whoever logs in from here (this script or you), the lobby opens Entry Request after
+                notedLoginPage = true;
+                await saveValue(JUST_LOGGED_IN + key, String(Date.now()));
+            }
+            if (attempted) return;
+            const saved = await loadLogin();
+            if (!saved) {
+                if (form && !asked) { asked = true; openPanel(); }
+                return;
+            }
+            if (front) { attempted = true; msg('Going to the login page…', 4000); uiTap(front); return; }
+            const lastTry = Number(await loadValue(LOGIN_TRY + key)) || 0;
+            if (Date.now() - lastTry < 2 * 60000) {
+                attempted = true;
+                msg(`The last automatic login didn't get in. Log in yourself, or tap 🔑 to fix the saved ${SITE_NAME} login.`);
+                return;
+            }
+            if (saved.type === 'email') {
+                attempted = true;
+                await saveValue(LOGIN_TRY + key, String(Date.now()));
+                msg('Logging in…', 6000);
+                fill(form.email, saved.email);
+                await new Promise(r => setTimeout(r, 400 + Math.random() * 300));
+                fill(form.pw, saved.password);
+                await new Promise(r => setTimeout(r, 500 + Math.random() * 400));
+                if (form.submit) uiTap(form.submit);
+                else (form.pw.form && form.pw.form.requestSubmit) ? form.pw.form.requestSubmit() : msg('Filled in - tap Log in');
+            } else {
+                const g = findGoogle();
+                if (!g) return; // not drawn yet
+                attempted = true;
+                await saveValue(LOGIN_TRY + key, String(Date.now()));
+                await saveValue(GOOGLE_PICK, JSON.stringify({ email: saved.email, at: Date.now() }));
+                if (g.link) { msg('Logging in with Google…', 6000); uiTap(g.link); }
+                else {
+                    g.frame.scrollIntoView({ block: 'center' });
+                    g.frame.style.outline = '3px solid #f59e0b';
+                    g.frame.style.outlineOffset = '3px';
+                    msg('Tap "Continue with Google" (the outlined button) - the account is picked for you after that.');
+                }
+            }
+        };
+        const timer = setInterval(tick, 700);
+    }
+
+    // Google's account page, opened by the login above: tap the saved account, then Continue.
+    // Only within 3 minutes of this script pressing Google for a casino, and never a password.
+    async function googleAccountPick() {
+        let want;
+        try { want = JSON.parse(await loadValue(GOOGLE_PICK) || 'null'); } catch (e) { want = null; }
+        if (!want || !want.email || Date.now() - want.at > 3 * 60000) return;
+        const email = normText(want.email);
+        let picked = false, continued = false;
+        const started = Date.now();
+        const timer = setInterval(async () => {
+            if (Date.now() - started > 60000) { clearInterval(timer); return; }
+            // Each Google page is its own load: the account list, then (sometimes) a Continue page
+            if (!picked) {
+                const el = [...document.querySelectorAll('[data-identifier], [data-email]')]
+                    .find(e => isShown(e) && normText(e.getAttribute('data-identifier') || e.getAttribute('data-email')) === email) ||
+                    [...document.querySelectorAll('li, [role="link"], [role="button"], div')]
+                        .find(e => isShown(e) && e.children.length < 6 && normText(e.textContent).includes(email) &&
+                            normText(e.textContent).length < email.length + 60);
+                if (el) { picked = true; uiTap(el.closest('[role="link"], li, [data-identifier]') || el); return; }
+            }
+            if (!continued) {
+                const btn = [...document.querySelectorAll('button, [role="button"]')].find(b => isShown(b) && normText(b.textContent) === 'continue');
+                if (btn) { continued = true; uiTap(btn); await saveValue(GOOGLE_PICK, ''); clearInterval(timer); }
+            }
+        }, 700);
+    }
+
+    // ===== SHARED HELPERS =====
+    function normText(s) { return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+    function isShown(el) {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        const cs = getComputedStyle(el);
+        return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) !== 0;
+    }
+    // A tap the way a finger makes it: pointer + mouse + click, at the element's middle
+    function uiTap(el) {
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        const r = el.getBoundingClientRect();
+        const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+        const P = window.PointerEvent || MouseEvent;
+        el.dispatchEvent(new P('pointerdown', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
+        el.dispatchEvent(new MouseEvent('mousedown', o));
+        el.dispatchEvent(new P('pointerup', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
+        el.dispatchEvent(new MouseEvent('mouseup', o));
+        el.click();
     }
 })();
