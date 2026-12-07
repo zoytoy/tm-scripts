@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.4.0
+// @version      1.4.1
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer. On a phone it also logs in for you (Google or email, asked once per site), opens the Entry Request form right after a login (or with its "Entry Request" button), and types your saved full name into it.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
-// @match        https://lobby.chumbacasino.com/*
-// @match        https://login.chumbacasino.com/*
-// @match        https://play.globalpoker.com/*
+// @match        https://chumbacasino.com/*
+// @match        https://*.chumbacasino.com/*
+// @match        https://globalpoker.com/*
+// @match        https://*.globalpoker.com/*
 // @match        https://login.auth.poker/*
 // @match        https://luckylandcasino.com/*
 // @match        https://*.luckylandcasino.com/*
@@ -625,19 +626,30 @@
 
         // Right after a login (this script's or your own) the lobby goes straight on to the
         // form, once: the login page leaves a note (see loginHelper) that this picks up.
+        // Watched for a few minutes, not just at load: LuckyLand logs in on the same page
+        // without reloading, so the lobby appears where the login form was.
         (async () => {
             const key = siteKeyFor(host);
-            if (!key) return;
-            if (/^login\./.test(host)) return;
-            const since = Number(await loadValue(JUST_LOGGED_IN + key)) || 0;
-            if (!since || Date.now() - since > 5 * 60000) return;
-            await new Promise(r => setTimeout(r, 4000)); // let the lobby and its pop-ups settle
-            // Still on a login page (wrong password, Google not finished): not logged in yet
-            if ([...document.querySelectorAll('input[type="password"]')].some(isShown)) return;
-            await saveValue(JUST_LOGGED_IN + key, '');
-            await saveValue(LOGIN_TRY + key, '');
-            msg('Logged in ✓ - opening Entry Request…', 4000);
-            walk();
+            // Not on login pages or the logged-out front pages: no lobby there
+            if (!key || /^login\./.test(host) || /^(www\.)?(luckylandcasino|chumbacasino|globalpoker)\.com$/.test(host)) return;
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            // A login form or LuckyLand's "Login with Email/Google" buttons: not logged in yet
+            const loginShowing = () => [...document.querySelectorAll('input[type="password"]')].some(isShown) ||
+                [...document.querySelectorAll('button, a, [role="button"]')]
+                    .some(el => isShown(el) && /^(log ?in|sign ?in|continue) with (email|google)$/.test(normText(el.textContent)));
+            const started = Date.now();
+            while (Date.now() - started < 4 * 60000) {
+                await sleep(2000);
+                const since = Number(await loadValue(JUST_LOGGED_IN + key)) || 0;
+                if (!since || Date.now() - since > 5 * 60000 || loginShowing()) continue;
+                await sleep(4000); // let the lobby and its pop-ups settle
+                if (loginShowing()) continue;
+                await saveValue(JUST_LOGGED_IN + key, '');
+                await saveValue(LOGIN_TRY + key, '');
+                msg('Logged in ✓ - opening Entry Request…', 4000);
+                walk();
+                return;
+            }
         })();
     }
 
@@ -775,7 +787,7 @@
         const findGoogle = () => {
             const link = [...document.querySelectorAll('a[data-provider="google-oauth2"], button, a, [role="button"]')]
                 .find(el => isShown(el) && (el.getAttribute('data-provider') === 'google-oauth2' ||
-                    /^(continue|sign in|log in) with google$/.test(normText(el.textContent))));
+                    /^(continue|sign in|log ?in) with google$/.test(normText(el.textContent))));
             if (link) return { link };
             const frame = [...document.querySelectorAll('iframe')].find(f => /accounts\.google\.com\/gsi\/button/.test(f.src || '') && isShown(f));
             return frame ? { frame } : null;
@@ -789,32 +801,46 @@
             input.blur();
         };
 
-        // LuckyLand's front page, logged out: LOG IN leads to the login page
-        const frontPageLogIn = () => /^(www\.)?luckylandcasino\.com$/.test(location.hostname)
-            ? [...document.querySelectorAll('a, button')].find(el => isShown(el) && normText(el.textContent) === 'log in')
+        // The front pages (chumbacasino.com, globalpoker.com, luckylandcasino.com), logged out:
+        // a LOG IN link at the top leads to the login page
+        const frontPageLogIn = () => /^(www\.)?(luckylandcasino|chumbacasino|globalpoker)\.com$/.test(location.hostname)
+            ? [...document.querySelectorAll('a, button')].find(el => isShown(el) && /^(log ?in|sign ?in)$/.test(normText(el.textContent)))
             : null;
 
-        let attempted = false, asked = false, notedLoginPage = false;
+        // LuckyLand (play.luckylandcasino.com, logged out): no form at first, just "Login with
+        // Email" / "Login with Google" buttons. Email opens the form on the same page; Google
+        // goes to Google's page.
+        const emailChooser = () => [...document.querySelectorAll('button, a, [role="button"]')]
+            .find(el => isShown(el) && /^(log ?in|sign ?in|continue) with email$/.test(normText(el.textContent)));
+
+        let attempted = false, asked = false, notedLoginPage = false, choseEmail = false;
         const started = Date.now();
         const tick = async () => {
             if (Date.now() - started > 3 * 60000) return clearInterval(timer);
             if ($l('panel').style.display === 'block') return;
             const form = findLogin();
-            const front = !form && frontPageLogIn();
-            if (!form && !front) return;
+            const chooser = !form && emailChooser();
+            const front = !form && !chooser && frontPageLogIn();
+            if (!form && !chooser && !front) return;
             $l('key').style.display = '';
-            if (form && !notedLoginPage) {
+            if ((form || chooser) && !notedLoginPage) {
                 // Whoever logs in from here (this script or you), the lobby opens Entry Request after
                 notedLoginPage = true;
                 await saveValue(JUST_LOGGED_IN + key, String(Date.now()));
             }
             if (attempted) return;
+            // Front page: always on to the login page (it asks there if nothing is saved yet)
+            if (front) { attempted = true; msg('Going to the login page…', 4000); uiTap(front); return; }
             const saved = await loadLogin();
             if (!saved) {
-                if (form && !asked) { asked = true; openPanel(); }
+                if ((form || chooser) && !asked) { asked = true; openPanel(); }
                 return;
             }
-            if (front) { attempted = true; msg('Going to the login page…', 4000); uiTap(front); return; }
+            // Email login behind a "Login with Email" button: open the form, fill it next tick
+            if (saved.type === 'email' && chooser) {
+                if (!choseEmail) { choseEmail = true; uiTap(chooser); }
+                return;
+            }
             const lastTry = Number(await loadValue(LOGIN_TRY + key)) || 0;
             if (Date.now() - lastTry < 2 * 60000) {
                 attempted = true;
@@ -868,6 +894,21 @@
                         .find(e => isShown(e) && e.children.length < 6 && normText(e.textContent).includes(email) &&
                             normText(e.textContent).length < email.length + 60);
                 if (el) { picked = true; uiTap(el.closest('[role="link"], li, [data-identifier]') || el); return; }
+                // Not signed in to Google on this phone: the "Email or phone" page. Type the
+                // account's email and press Next; the password page after it is yours.
+                const id = document.getElementById('identifierId');
+                if (id && isShown(id) && !id.value) {
+                    picked = true;
+                    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    id.focus();
+                    setValue.call(id, want.email);
+                    id.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: want.email }));
+                    id.dispatchEvent(new Event('change', { bubbles: true }));
+                    await new Promise(r => setTimeout(r, 500));
+                    const next = [...document.querySelectorAll('button, [role="button"]')].find(b => isShown(b) && normText(b.textContent) === 'next');
+                    if (next) uiTap(next);
+                    return;
+                }
             }
             if (!continued) {
                 const btn = [...document.querySelectorAll('button, [role="button"]')].find(b => isShown(b) && normText(b.textContent) === 'continue');
