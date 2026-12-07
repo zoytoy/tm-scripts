@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.4.1
+// @version      1.4.2
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer. On a phone it also logs in for you (Google or email, asked once per site), opens the Entry Request form right after a login (or with its "Entry Request" button), and types your saved full name into it.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://chumbacasino.com/*
@@ -483,9 +483,18 @@
     function lobbyButton() {
         const host = location.hostname;
         const SITES = [
+            // The footer button (id from Chumba's own code; "Postal Request Code" on accounts
+            // without the digital form). Its form opens in a pop-up of its own, and Chumba queues
+            // pop-ups: a sale offer in front keeps the form from showing, so those are closed
+            // first, the way the PC recipe does ("Maybe later").
             { test: /chumbacasino\.com$/, steps: [
-                { name: 'Entry Request', text: ['Entry Request'], sel: ['#footer__entry-request'] }
-            ] },
+                { name: 'Entry Request', sel: ['#footer__entry-request', '#footer__postal-request-code'],
+                  text: ['Entry Request', 'Postal Request Code'] }
+            ], dismiss: {
+                text: ['Maybe later', 'No thanks', 'Not now'],
+                sel: ['[role="dialog"] button[aria-label*="close" i]', '.ReactModal__Content button[aria-label*="close" i]',
+                      'button[id$="-close-btn"]', '.ReactModal__Content button[class*="close"]']
+            } },
             { test: /globalpoker\.com$/, steps: [
                 { name: 'Click here', freePlayLink: true },
                 { name: 'Play for Free', text: ['Play for Free'] },
@@ -530,18 +539,33 @@
         };
         const findStep = step => {
             if (step.freePlayLink) return freePlayLink();
-            if (step.text) { const el = byText(step.text); if (el) return el; }
+            // The site's own ids first (exact), then the text (copes with layout changes)
             for (const sel of (step.sel || [])) {
                 try { const el = [...document.querySelectorAll(sel)].find(shown); if (el) return el; } catch (e) {}
             }
+            if (step.text) { const el = byText(step.text); if (el) return el; }
             if (step.aria) {
                 return [...document.querySelectorAll('header button, header [role="button"], nav button')]
                     .find(el => shown(el) && step.aria.test(el.getAttribute('aria-label') || el.title || '')) || null;
             }
             return null;
         };
+        // The form is VGW's payments page in a frame; its first address can be a session link
+        // that redirects (the src attribute keeps the first one), so any payments frame counts
         const formOpen = () => [...document.querySelectorAll('iframe')]
-            .some(f => /payments\.vgwgroup\.net\/postal-request/.test(f.src || ''));
+            .some(f => /payments\.vgwgroup\.net\//.test(f.src || ''));
+        // A pop-up in front of the lobby (sites that list some): close it before the last tap
+        const dismissPopup = () => {
+            if (!site.dismiss || formOpen()) return false;
+            let el = byText(site.dismiss.text);
+            for (const sel of site.dismiss.sel) {
+                if (el) break;
+                try { el = [...document.querySelectorAll(sel)].find(shown) || null; } catch (e) {}
+            }
+            if (!el) return false;
+            tap(el);
+            return true;
+        };
 
         // A tap the way a finger makes it: pointer + mouse + click, at the element's middle
         const tap = el => {
@@ -591,14 +615,24 @@
             try {
                 while (true) {
                     if (formOpen()) { msg('Entry Request is open ✓', 4000); return; }
-                    if (goalClickedAt && Date.now() - goalClickedAt > 8000) { msg('Entry Request opened ✓', 4000); return; }
-                    if (Date.now() - started > 45000 || Date.now() - lastProgress > 10000) {
+                    if (Date.now() - started > 60000 || Date.now() - lastProgress > 10000) {
                         const first = site.steps[site.steps.length - 1].name;
                         msg(`Couldn't find the way there. Tap "${first}" yourself, then 📝 again.`, 12000);
                         return;
                     }
-                    // After the last tap, just wait for the form (tapping again could close it)
-                    if (goalClickedAt) { await sleep(500); continue; }
+                    if (goalClickedAt) {
+                        // After the last tap, wait for the form before anything else
+                        if (Date.now() - goalClickedAt < 7000) { await sleep(500); continue; }
+                        // It didn't open: close whatever pop-up is in front and tap again (3 at most)
+                        goalClickedAt = 0;
+                        if ((clicks.get(0) || 0) >= 3) {
+                            msg(`${site.steps[0].name} didn't open after 3 taps. Close any pop-up and tap ${site.steps[0].name} yourself.`, 15000);
+                            return;
+                        }
+                        lastClick.set(0, 0);
+                        lastProgress = Date.now();
+                    }
+                    if (dismissPopup()) { msg('Closing a pop-up…'); lastProgress = Date.now(); await sleep(1500); continue; }
                     let acted = false;
                     for (let i = 0; i < site.steps.length; i++) {
                         const step = site.steps[i];
