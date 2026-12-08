@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.4.2
-// @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request scratch card: one button copies the card's text without scratching, another prints it as a handwritten 4x6 card through the Handwriting Composer. On a phone it also logs in for you (Google or email, asked once per site), opens the Entry Request form right after a login (or with its "Entry Request" button), and types your saved full name into it.
+// @version      1.5.0
+// @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request form: big step buttons for each page (SWIPE, Confirm, NEXT, CAPTURE, SUBMIT PHOTO), each shown only on its own page, and Print card on the scratch card page, which prints the card as a handwritten 4x6 card through the Handwriting Composer. On a phone it also logs in for you (Google or email, asked once per site), opens the Entry Request form right after a login (or with its "Entry Request" button), types your saved full name into it and opens the signature box.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://chumbacasino.com/*
 // @match        https://*.chumbacasino.com/*
@@ -25,10 +25,11 @@
 // @grant        GM.setValue
 // ==/UserScript==
 
-// The Entry Request card is a cross-origin iframe (payments.vgwgroup.net) inside the
-// casino lobby. Its text is already in the page under the scratch-off layer, so this
-// reads it straight from the DOM. Tampermonkey runs this inside that iframe, which is
-// why the button shows at the top of the card's frame, not the top of the lobby.
+// The Entry Request form is a cross-origin iframe (payments.vgwgroup.net) inside the
+// casino lobby. Tampermonkey runs this inside that iframe, which is why the buttons show
+// at the top of the form's frame, not the top of the lobby. The card's text is already in
+// the page under the scratch-off layer, so Print card reads it straight from the DOM.
+// Each page of the form gets its own big step button (see STEP BUTTONS).
 // Also works on iPhone/iPad in Safari with the free "Userscripts" app.
 //
 // "Print card" opens the Handwriting Composer (a server on the home network) with the card
@@ -42,8 +43,8 @@
 // - In the Chumba / LuckyLand / Global Poker lobby, a "📝 Entry Request" button clicks through
 //   the site's own menus to the Entry Request form.
 // - On the form, the full name saved on this phone (asked the first time) is typed into the
-//   "Type here" box. You still sign and swipe yourself (the signature box only takes real
-//   touches - it is the form's human check).
+//   "Type here" box and the signature box is opened. You still sign and swipe yourself (the
+//   signature box only takes real touches - it is the form's human check).
 // - On the login page it logs in for you: asked once per site, Google (which account) or
 //   email + password, kept on this phone only. Right after a login the lobby goes on to the
 //   Entry Request form by itself.
@@ -107,6 +108,9 @@
             button.ghost { background: #6b7280; }
             button.print { background: #15803d; }
             button.move { cursor: ns-resize; touch-action: none; padding: 8px 10px; }
+            .steps { display: contents; }
+            button.step { background: #d97706; font-size: 17px; padding: 10px 20px; }
+            button.step:hover { background: #b45309; }
             .bar { display: flex; gap: 8px; white-space: nowrap; flex-wrap: wrap; justify-content: center;
                    width: max-content; max-width: calc(100vw - 16px); }
             .open { display: none; margin-top: 8px; font-weight: 600; color: #1f6fd1; }
@@ -134,9 +138,13 @@
                      z-index: 2147483647; background: #15803d; color: #fff; border-radius: 6px; padding: 8px 14px;
                      font: 600 14px/1.2 system-ui, Segoe UI, Arial, sans-serif; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
         </style>
-        <div class="bar"><button id="go">📋 Extract Entry Text</button> <button id="print" class="print">🖨 Print card</button> <button id="nameBtn" class="ghost" style="display:none">✍️ Name</button> <button id="gear" class="ghost" title="Print server address">⚙</button> <button id="move" class="ghost move" title="Drag up or down to move these buttons">⇕</button></div>
+        <div class="bar"><span id="steps" class="steps"></span><button id="print" class="print">🖨 Print card</button> <button id="gear" class="ghost" title="Settings">⚙</button> <button id="move" class="ghost move" title="Drag up or down to move these buttons">⇕</button></div>
         <div class="name" id="gearPanel">
-            <b>Print server address</b><br>
+            <b>Settings</b>
+            <div id="gearNameRow" style="display:none;margin:8px 0 4px">
+                <button id="gearName" class="ghost">✍️ Change my name</button>
+            </div>
+            <b style="display:block;margin-top:10px">Print server address</b>
             <span style="font-size:13px;color:#4b5563">The Card Print server, e.g. 192.168.1.50 (its setup shows the address). On a PC, localhost means this PC. Blank = the default. Saved on this device only.</span>
             <input id="gearInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false">
             <div class="row">
@@ -345,16 +353,6 @@
         }
     });
 
-    $('go').addEventListener('click', async () => {
-        const text = extractCardText();
-        if (!text) {
-            show('No card text found on this page yet. Wait for the card to load, then try again.', '', true);
-            return;
-        }
-        show(text, 'Copying…', false);
-        report(await copy(text));
-    });
-
     $('copy').addEventListener('click', async () => {
         report(await copy($('text').value));
     });
@@ -370,13 +368,91 @@
         toastMsg.t = setTimeout(() => { $('toast').style.display = 'none'; }, 3000);
     }
 
+    // ===== STEP BUTTONS (one per page of the form) =====
+    // Big buttons in the bar for the form's own small controls. Each shows only while its
+    // control is on screen. They press or scroll to the site's control; the signing, the
+    // swipe and the picture puzzle stay yours (the form uses them to check you're a person).
+    const visibleEl = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    // The smallest visible element whose own text matches (not a wrapper around the whole form)
+    const byText = re => {
+        const hits = [...document.querySelectorAll('button, a, [role="button"], div, span, p, label')]
+            .filter(el => re.test((el.textContent || '').replace(/\s+/g, ' ').trim()) && visibleEl(el));
+        return hits.find(el => !hits.some(other => other !== el && el.contains(other))) || null;
+    };
+    // The signature pad, open: a drawing canvas of a real size
+    const padOpen = () => [...document.querySelectorAll('canvas')]
+        .some(c => { const r = c.getBoundingClientRect(); return r.width >= 150 && r.height >= 50; });
+    const signLink = () => byText(/^click here to (write|sign) your name/i);
+    const swipeBar = () => byText(/^swipe to continue$/i);
+    // A real button whose whole label matches (not a sentence that happens to contain the word)
+    const buttonByText = re => [...document.querySelectorAll('button, [role="button"]')]
+        .find(el => visibleEl(el) && re.test((el.textContent || '').replace(/\s+/g, ' ').trim())) || null;
+    const pageSays = re => re.test(((document.body && document.body.innerText) || '').replace(/\s+/g, ' '));
+    // The scratch card page ("Scratch Here" over the entry text). The only page with something
+    // to print, so Print card shows only here.
+    const onCardPage = () => !pageSays(/how to submit your request entry/i) &&
+        (pageSays(/scratch here/i) || !!document.querySelector('[id^="scratch-ca"]'));
+
+    const STEPS = [
+        { id: 'swipe', label: '👉 SWIPE', find: () => swipeBar(),
+          press: el => {
+              el.scrollIntoView({ block: 'center' });
+              el.style.outline = '3px solid #f59e0b';
+              el.style.outlineOffset = '4px';
+              setTimeout(() => { el.style.outline = ''; }, 4000);
+          } },
+        // The picture puzzle after the swipe: presses the puzzle's own Confirm once you've
+        // solved it, for a phone where it's hard to scroll down to it. Not seen on a PC yet
+        // (Scott's PCs solve it automatically): matches any visible button labelled "Confirm".
+        { id: 'confirm', label: '✅ Confirm', find: () => buttonByText(/^confirm$/i),
+          press: el => uiTap(el) },
+        // "How to submit your request entry" (prepare your card, pen, template...), then Next
+        { id: 'next-howto', label: '➡️ NEXT', find: () => pageSays(/how to submit your request entry/i) && buttonByText(/^next$/i),
+          press: el => uiTap(el) },
+        // The scratch card itself (the entry text to copy), then Next
+        { id: 'next-card', label: '➡️ NEXT', find: () => onCardPage() && buttonByText(/^next$/i),
+          press: el => uiTap(el) },
+        // "Submit Request": the camera view of your written card, then Capture
+        { id: 'capture', label: '📸 CAPTURE', find: () => pageSays(/align your card within the rectangle/i) && buttonByText(/^capture$/i),
+          press: el => uiTap(el) },
+        // Same page after Capture: the photo, with Submit Photo / Retake Photo under it
+        { id: 'submit-photo', label: '📤 SUBMIT PHOTO', find: () => buttonByText(/^submit photo$/i),
+          press: el => uiTap(el) },
+        // Selfie check tips ("fill the oval with your face..."), then Next. Its Next also gives
+        // VGW's consent to the face check, the same as pressing the form's own Next.
+        { id: 'next-selfie', label: '➡️ NEXT', find: () => pageSays(/fill the oval with your face/i) && buttonByText(/^next$/i),
+          press: el => uiTap(el) }
+    ];
+
+    let shownSteps = '';
+    $('print').style.display = 'none';
+    setInterval(() => {
+        const found = STEPS.map(s => ({ s, el: s.find() })).filter(x => x.el);
+        const printHere = onCardPage();
+        const key = found.map(x => x.s.id).join(',') + (printHere ? '+print' : '');
+        $('print').style.display = printHere ? '' : 'none';
+        if (key === shownSteps) return;
+        shownSteps = key;
+        const box = $('steps');
+        box.textContent = '';
+        for (const { s } of found) {
+            const b = document.createElement('button');
+            b.className = 'step';
+            b.textContent = s.label;
+            // Look again at tap time: the page may have redrawn the control since
+            b.addEventListener('click', () => { const el = s.find(); if (el) s.press(el); });
+            box.appendChild(b);
+        }
+        if (IS_IOS) placeBar(barTop);
+    }, 600);
+
     // ===== TYPE YOUR NAME INTO THE FORM (phones only) =====
     // Same field and same typing as the extension's typeSavedText step on a PC: the box with
     // placeholder "Type here", one character at a time through the native value setter so the
     // form's React state sees it. Each box is typed into once; if you clear it, it stays clear.
 
     if (IS_PHONE) {
-        $('nameBtn').style.display = '';
+        $('gearNameRow').style.display = '';
         const typedInto = new WeakSet();
         let asked = false;
 
@@ -413,15 +489,19 @@
             }
             field.dispatchEvent(new Event('change', { bubbles: true }));
             field.blur();
-            toast(field.value === name ? 'Name typed ✓ - now sign and swipe' : "Couldn't type your name - tap the box and type it", 6000);
-            // Point at the signature box. Signing stays a real finger: the pad checks for real
-            // touches (isTrusted) as its human check, so a script can't sign for you here.
-            const sign = [...document.querySelectorAll('button, a, div, span, p')]
-                .find(el => el.children.length < 3 && /^click here to (write|sign) your name/i.test((el.textContent || '').trim()));
-            if (sign) {
+            toast(field.value === name ? 'Name typed ✓ - sign, then SWIPE' : "Couldn't type your name - tap the box and type it", 6000);
+            // Open the signature pad for you. Signing itself stays a real finger: the pad checks
+            // for real touches (isTrusted) as its human check, so a script can't sign for you.
+            await pause(700);
+            const sign = signLink();
+            if (!sign || padOpen()) return;
+            uiTap(sign);
+            await pause(1500);
+            if (!padOpen()) {   // the tap didn't open it: point at it
                 sign.scrollIntoView({ block: 'center' });
                 sign.style.outline = '3px solid #f59e0b';
                 sign.style.outlineOffset = '3px';
+                toast('Tap the outlined box to sign', 6000);
             }
         };
 
@@ -440,7 +520,7 @@
             else toast('Name saved ✓ - it will be typed when the form shows the name box');
         });
         $('nameCancel').addEventListener('click', () => { $('namePanel').style.display = 'none'; });
-        $('nameBtn').addEventListener('click', askName);
+        $('gearName').addEventListener('click', () => { $('gearPanel').style.display = 'none'; askName(); });
 
         // The name box shows up after the page's own scripts load, and again on a later visit
         // to the form inside the same frame, so keep looking for as long as the page is open.
