@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.5.0
+// @version      1.5.1
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request form: big step buttons for each page (SWIPE, Confirm, NEXT, CAPTURE, SUBMIT PHOTO), each shown only on its own page, and Print card on the scratch card page, which prints the card as a handwritten 4x6 card through the Handwriting Composer. On a phone it also logs in for you (Google or email, asked once per site), opens the Entry Request form right after a login (or with its "Entry Request" button), types your saved full name into it and opens the signature box.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://chumbacasino.com/*
@@ -384,14 +384,32 @@
         .some(c => { const r = c.getBoundingClientRect(); return r.width >= 150 && r.height >= 50; });
     const signLink = () => byText(/^click here to (write|sign) your name/i);
     const swipeBar = () => byText(/^swipe to continue$/i);
+    // Every match, also inside open shadow roots. The picture puzzle ("Let's confirm you are
+    // human", Amazon's WAF captcha) draws its buttons inside one, out of reach of a plain
+    // querySelectorAll. Our own bar is skipped.
+    const deepAll = (sel, root = document) => {
+        const out = [...root.querySelectorAll(sel)];
+        for (const el of root.querySelectorAll('*')) {
+            if (el.shadowRoot && el !== host) out.push(...deepAll(sel, el.shadowRoot));
+        }
+        return out;
+    };
     // A real button whose whole label matches (not a sentence that happens to contain the word)
-    const buttonByText = re => [...document.querySelectorAll('button, [role="button"]')]
-        .find(el => visibleEl(el) && re.test((el.textContent || '').replace(/\s+/g, ' ').trim())) || null;
+    const buttonByText = re => deepAll('button, [role="button"], input[type="button"], input[type="submit"]')
+        .find(el => visibleEl(el) && re.test((el.textContent || el.value || '').replace(/\s+/g, ' ').trim())) || null;
     const pageSays = re => re.test(((document.body && document.body.innerText) || '').replace(/\s+/g, ' '));
-    // The scratch card page ("Scratch Here" over the entry text). The only page with something
-    // to print, so Print card shows only here.
-    const onCardPage = () => !pageSays(/how to submit your request entry/i) &&
-        (pageSays(/scratch here/i) || !!document.querySelector('[id^="scratch-ca"]'));
+    // The scratch card page (the entry text under a "Scratch Here" layer). The only page with
+    // something to print, so Print card shows only here. "Scratch Here" is painted on a canvas
+    // (not text) on a phone, so it is told apart by the card's own statement under the layer,
+    // or failing that: the "Entry Request" heading, a canvas and a Next button.
+    const onCardPage = () => {
+        if (pageSays(/how to submit your request entry/i)) return false;
+        if (pageSays(/scratch here|i wish to receive sweeps? coins/i)) return true;
+        if (document.querySelector('[id^="scratch-ca"]')) return true;
+        const heading = [...document.querySelectorAll('h1, h2, h3')].some(h => /^entry request$/i.test((h.textContent || '').trim()) && visibleEl(h));
+        const canvas = [...document.querySelectorAll('canvas')].some(c => { const r = c.getBoundingClientRect(); return r.width >= 150 && r.height >= 80; });
+        return heading && canvas && !!buttonByText(/^next$/i);
+    };
 
     const STEPS = [
         { id: 'swipe', label: '👉 SWIPE', find: () => swipeBar(),
