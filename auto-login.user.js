@@ -11,7 +11,7 @@
 // @grant       GM_registerMenuCommand
 // @grant       GM_xmlhttpRequest
 // @noframes
-// @version     4.0.7
+// @version     4.0.8
 // @description Waits for captcha to solve, then auto-logs in to each casino using the method (Google, or email/password) each user chooses per site. The choice is asked once per site and stored on that computer, never overwritten by updates. The list of sites is shared through GitHub.
 // ==/UserScript==
 (function() {
@@ -231,6 +231,56 @@
             email:    ['#emailAddress', 'input[name="username"]'],
             password: ['#password', 'input[type="password"]'],
             submit:   ['button.loginFormButtton[type="submit"]', 'button[data-sentry-component="YayButton"][type="submit"]']
+        },
+        // Same typed-login flow as Yay for these sites: /login page, email + password, captcha, Log In.
+        // The header "Log in" button (found automatically) opens /login from the home page.
+        "zulacasino.com": {
+            open: [], chooser: [],
+            email:    ['#emailAddress', 'input[name="username"]'],
+            password: ['#password', 'input[type="password"]'],
+            submit:   ['button.login-form-content-email-submit', 'form.login-form-content-email button[type="submit"]']
+        },
+        "fortunewins.com": {
+            open: [], chooser: [],
+            email:    ['#emailAddress', 'input[name="username"]'],
+            password: ['#password', 'input[type="password"]'],
+            submit:   ['form button.primary-button--gold[type="submit"]', 'form button[type="submit"]']
+        },
+        "fortunecoins.com": {
+            open: [], chooser: [],
+            email:    ['#emailAddress', 'input[name="username"]'],
+            password: ['#password', 'input[type="password"]'],
+            submit:   ['form button.primary-button--gold[type="submit"]', 'form button[type="submit"]']
+        },
+        "winbonanza.com": {
+            open: [], chooser: [],
+            email:    ['input[data-testid="login-email-input"]', '#emailAddress'],
+            password: ['input[data-testid="login-password-input"]', '#password'],
+            submit:   ['button[data-testid="login-submit-button"]', 'form button[type="submit"]']
+        },
+        "americanluck.com": {
+            open: [], chooser: [],
+            email:    ['#emailAddress', 'input[name="username"]'],
+            password: ['#password', 'input[type="password"]'],
+            submit:   ['button.rag-button.login-button[type="submit"]', 'form button.login-button']
+        },
+        "sportzino.com": {
+            open: [], chooser: [],
+            email:    ['input[data-testid="login-email-input"]', '#emailAddress'],
+            password: ['input[data-testid="login-password-input"]', '#password'],
+            submit:   ['button.login-form-login-button', 'form.login-form-form button[type="submit"]']
+        },
+        "luckparty.com": {
+            open: [], chooser: [],
+            email:    ['#field-email', 'input[name="email"][type="email"]'],
+            password: ['#field-password', 'input[name="password"][type="password"]'],
+            submit:   ['form button.login-btn', 'form button[type="submit"]']
+        },
+        "reelzappy.com": {
+            open: [], chooser: [],
+            email:    ['#login-v2-email', 'input[type="email"].rz-field__input'],
+            password: ['#login-v2-password', 'input[type="password"].rz-field__input'],
+            submit:   ['form.rz-auth-form button[type="submit"]', 'form button.rz-btn--primary[type="submit"]']
         },
         "lonestarcasino.com": {
             open:     ['a[data-test="landing-login-button"]', 'a[href="#!login"]'],
