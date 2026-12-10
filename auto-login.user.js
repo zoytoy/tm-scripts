@@ -11,7 +11,7 @@
 // @grant       GM_registerMenuCommand
 // @grant       GM_xmlhttpRequest
 // @noframes
-// @version     4.0.5
+// @version     4.0.6
 // @description Waits for captcha to solve, then auto-logs in to each casino using the method (Google, or email/password) each user chooses per site. The choice is asked once per site and stored on that computer, never overwritten by updates. The list of sites is shared through GitHub.
 // ==/UserScript==
 (function() {
@@ -192,11 +192,7 @@
                 'button[data-sentry-component="YayButton"][type="submit"]',
                 'button.loginFormButtton[type="submit"]'
             ],
-            clickMode: "click", // React/Next.js form — use real pointer events, not form submit
-            // After the captcha solves, click into the email and password fields first (lets Chrome
-            // release its autofilled values), then click Log In.
-            emailField:    ['#emailAddress', 'input[name="username"]'],
-            passwordField: ['#password', 'input[type="password"]']
+            clickMode: "click" // React/Next.js form — use real pointer events, not form submit
         },
         "winbonanza.com": {
             selectors: [
@@ -227,6 +223,15 @@
     // goes straight to step 3. Nothing happens when already logged in, because
     // none of the `open` buttons are visible then.
     const FORM_FLOW_SITES = {
+        // Already on /login (no popup to open); Chrome withholds autofill from scripts, so the
+        // saved email/password is typed in, then Log In is clicked once the captcha solves.
+        "yaycasino.com": {
+            open:     [],
+            chooser:  [],
+            email:    ['#emailAddress', 'input[name="username"]'],
+            password: ['#password', 'input[type="password"]'],
+            submit:   ['button.loginFormButtton[type="submit"]', 'button[data-sentry-component="YayButton"][type="submit"]']
+        },
         "lonestarcasino.com": {
             open:     ['a[data-test="landing-login-button"]', 'a[href="#!login"]'],
             chooser:  [],
@@ -367,25 +372,11 @@
     }
 
     let lastGoogleOpenClick = 0;
-    let fieldsClicked = false;
 
     function clickLoginButton(retryUntil = Date.now() + 8000) {
         const config = getSiteConfig();
         if (!config) {
             console.log("No site config found.");
-            return;
-        }
-
-        if (config.type === "custom" && config.emailField && !fieldsClicked) {
-            fieldsClicked = true;
-            (async () => {
-                const em = findVisible(config.emailField), pw = findVisible(config.passwordField);
-                if (em) await clickIntoField(em, "email");
-                await sleep(jitter(400, 900));
-                if (pw) { await clickIntoField(pw, "password"); pw.blur(); }
-                await sleep(jitter(300, 700));
-                clickLoginButton();
-            })();
             return;
         }
 
