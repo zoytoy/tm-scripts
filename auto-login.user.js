@@ -11,7 +11,7 @@
 // @grant       GM_registerMenuCommand
 // @grant       GM_xmlhttpRequest
 // @noframes
-// @version     4.0.3
+// @version     4.0.4
 // @description Waits for captcha to solve, then auto-logs in to each casino using the method (Google, or email/password) each user chooses per site. The choice is asked once per site and stored on that computer, never overwritten by updates. The list of sites is shared through GitHub.
 // ==/UserScript==
 (function() {
@@ -192,7 +192,11 @@
                 'button[data-sentry-component="YayButton"][type="submit"]',
                 'button.loginFormButtton[type="submit"]'
             ],
-            clickMode: "click" // React/Next.js form — use real pointer events, not form submit
+            clickMode: "click", // React/Next.js form — use real pointer events, not form submit
+            // After the captcha solves, click into the email and password fields first (lets Chrome
+            // release its autofilled values), then click Log In.
+            emailField:    ['#emailAddress', 'input[name="username"]'],
+            passwordField: ['#password', 'input[type="password"]']
         },
         "winbonanza.com": {
             selectors: [
@@ -363,11 +367,25 @@
     }
 
     let lastGoogleOpenClick = 0;
+    let fieldsClicked = false;
 
     function clickLoginButton(retryUntil = Date.now() + 8000) {
         const config = getSiteConfig();
         if (!config) {
             console.log("No site config found.");
+            return;
+        }
+
+        if (config.type === "custom" && config.emailField && !fieldsClicked) {
+            fieldsClicked = true;
+            (async () => {
+                const em = findVisible(config.emailField), pw = findVisible(config.passwordField);
+                if (em) await clickIntoField(em, "email");
+                await sleep(jitter(400, 900));
+                if (pw) { await clickIntoField(pw, "password"); pw.blur(); }
+                await sleep(jitter(300, 700));
+                clickLoginButton();
+            })();
             return;
         }
 
