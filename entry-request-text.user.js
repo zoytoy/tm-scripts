@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.5.1
+// @version      1.5.2
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request form: big step buttons for each page (SWIPE, Confirm, NEXT, CAPTURE, SUBMIT PHOTO), each shown only on its own page, and Print card on the scratch card page, which prints the card as a handwritten 4x6 card through the Handwriting Composer. On a phone it also logs in for you (Google or email, asked once per site), opens the Entry Request form right after a login (or with its "Entry Request" button), types your saved full name into it and opens the signature box.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://chumbacasino.com/*
@@ -669,12 +669,17 @@
         const tap = el => {
             el.scrollIntoView({ block: 'center', inline: 'center' });
             const r = el.getBoundingClientRect();
-            const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+            // No `view: window`: in Tampermonkey (Firefox on Android) the script's `window` is a sandbox
+            // proxy that the event constructors reject, which threw before anything was tapped. And the
+            // click goes last on its own, so it still happens if a browser refuses the pointer events.
+            const o = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
             const P = window.PointerEvent || MouseEvent;
-            el.dispatchEvent(new P('pointerdown', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
-            el.dispatchEvent(new MouseEvent('mousedown', o));
-            el.dispatchEvent(new P('pointerup', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
-            el.dispatchEvent(new MouseEvent('mouseup', o));
+            try {
+                el.dispatchEvent(new P('pointerdown', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
+                el.dispatchEvent(new MouseEvent('mousedown', o));
+                el.dispatchEvent(new P('pointerup', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
+                el.dispatchEvent(new MouseEvent('mouseup', o));
+            } catch (e) {}
             el.click();
         };
 
@@ -1061,12 +1066,17 @@
     function uiTap(el) {
         el.scrollIntoView({ block: 'center', inline: 'center' });
         const r = el.getBoundingClientRect();
-        const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+        // No `view: window`: in Tampermonkey (Firefox on Android) the script's `window` is a sandbox
+        // proxy that the event constructors reject, which threw before anything was tapped. And the
+        // click goes last on its own, so it still happens if a browser refuses the pointer events.
+        const o = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
         const P = window.PointerEvent || MouseEvent;
-        el.dispatchEvent(new P('pointerdown', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
-        el.dispatchEvent(new MouseEvent('mousedown', o));
-        el.dispatchEvent(new P('pointerup', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
-        el.dispatchEvent(new MouseEvent('mouseup', o));
+        try {
+            el.dispatchEvent(new P('pointerdown', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
+            el.dispatchEvent(new MouseEvent('mousedown', o));
+            el.dispatchEvent(new P('pointerup', Object.assign({ pointerType: 'touch', isPrimary: true }, o)));
+            el.dispatchEvent(new MouseEvent('mouseup', o));
+        } catch (e) {}
         el.click();
     }
 })();
