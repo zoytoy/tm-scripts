@@ -11,7 +11,7 @@
 // @grant       GM_registerMenuCommand
 // @grant       GM_xmlhttpRequest
 // @noframes
-// @version     4.0.8
+// @version     4.0.9
 // @description Waits for captcha to solve, then auto-logs in to each casino using the method (Google, or email/password) each user chooses per site. The choice is asked once per site and stored on that computer, never overwritten by updates. The list of sites is shared through GitHub.
 // ==/UserScript==
 (function() {
@@ -21,7 +21,7 @@
     // Domains this script is active on. Edited by the Tampermonkey menu ("Add this site")
     // via GitHub - keep it on one line. The script is installed on every https page but does
     // nothing on a domain that isn't listed here (or added locally).
-    const SITES = ['sportzino.com', 'zulacasino.com', 'fortunecoins.com', 'americanluck.com', 'winbonanza.com', 'fortunewins.com', 'luckparty.com', 'lonestarcasino.com', 'realprize.com', 'yaycasino.com', 'reelzappy.com'];
+    const SITES = ['sportzino.com', 'zulacasino.com', 'fortunecoins.com', 'americanluck.com', 'winbonanza.com', 'fortunewins.com', 'luckparty.com', 'lonestarcasino.com', 'realprize.com', 'yaycasino.com', 'reelzappy.com', 'luckylandcasino.com'];
 
     const HOST = location.hostname.toLowerCase();
     const REPO = 'zoytoy/tm-scripts', REPO_FILE = 'auto-login.user.js', REPO_BRANCH = 'main';
@@ -281,6 +281,14 @@
             email:    ['#login-v2-email', 'input[type="email"].rz-field__input'],
             password: ['#login-v2-password', 'input[type="password"].rz-field__input'],
             submit:   ['form.rz-auth-form button[type="submit"]', 'form button.rz-btn--primary[type="submit"]']
+        },
+        // Marketing site luckylandcasino.com has a header "LOG IN" link (found automatically) that goes to
+        // play.luckylandcasino.com/login, which shows the email/password form directly (Google/Apple/Facebook too).
+        "luckylandcasino.com": {
+            open: [], chooser: [],
+            email:    ['#login-email', 'input[name="email"][type="email"]'],
+            password: ['#login-password', 'input[name="password"][type="password"]'],
+            submit:   ['form button[type="submit"]']
         },
         "lonestarcasino.com": {
             open:     ['a[data-test="landing-login-button"]', 'a[href="#!login"]'],
