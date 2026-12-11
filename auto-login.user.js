@@ -11,7 +11,7 @@
 // @grant       GM_registerMenuCommand
 // @grant       GM_xmlhttpRequest
 // @noframes
-// @version     4.0.9
+// @version     4.0.10
 // @description Waits for captcha to solve, then auto-logs in to each casino using the method (Google, or email/password) each user chooses per site. The choice is asked once per site and stored on that computer, never overwritten by updates. The list of sites is shared through GitHub.
 // ==/UserScript==
 (function() {
@@ -286,6 +286,7 @@
         // play.luckylandcasino.com/login, which shows the email/password form directly (Google/Apple/Facebook too).
         "luckylandcasino.com": {
             open: [], chooser: [],
+            chooserText: /^log ?in with e-?mail$/,   // older play.luckylandcasino.com page: email form is hidden behind this button
             email:    ['#login-email', 'input[name="email"][type="email"]'],
             password: ['#login-password', 'input[name="password"][type="password"]'],
             submit:   ['form button[type="submit"]']
@@ -348,7 +349,7 @@
         }
 
         // Last resort: a button whose visible text is just "Google" / "Sign in with Google"
-        for (const btn of document.querySelectorAll("button")) {
+        for (const btn of document.querySelectorAll('button, a, [role="button"]')) {
             const text = normalizeText(btn.innerText || btn.textContent);
             if (/^(sign in with |continue with |log ?in with )?google$/.test(text)) return btn;
         }
@@ -514,6 +515,18 @@
             for (const el of document.querySelectorAll(sel)) {
                 if (isVisible(el)) return el;
             }
+        }
+        return null;
+    }
+
+    // Chooser lookup: CSS selectors first, then (if the site gives `chooserText`, a regex) any visible
+    // button/link/div whose whole text matches - for sites whose buttons have no stable class or id.
+    function findChooser(config) {
+        const bySel = findVisible(config.chooser);
+        if (bySel || !config.chooserText) return bySel;
+        for (const el of document.querySelectorAll('button, a, [role="button"], div, span')) {
+            if (!isVisible(el)) continue;
+            if (config.chooserText.test(normalizeText(el.innerText || el.textContent))) return el;
         }
         return null;
     }
@@ -817,7 +830,7 @@
             // First run on this site: we're logged out (some login UI is showing)
             // but have no saved login yet — ask for it, then start over.
             if (!getSavedCredentials(config.domain)) {
-                const loggedOut = (emailInput && passwordInput) || findVisible(config.chooser) ||
+                const loggedOut = (emailInput && passwordInput) || findChooser(config) ||
                                   findVisible(config.open) || findVisibleOpenLoginButton();
                 if (!loggedOut) return;
                 clearInterval(timer);
@@ -839,7 +852,7 @@
             const now = Date.now();
 
             // Step 2: "Login with Email" style chooser.
-            const chooser = findVisible(config.chooser);
+            const chooser = findChooser(config);
             if (chooser && now - lastChooserClick > FLOW_RECLICK_COOLDOWN_MS) {
                 lastChooserClick = now;
                 humanClick(chooser);
