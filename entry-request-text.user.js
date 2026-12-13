@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.5.4
+// @version      1.5.5
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request form: big step buttons for each page (SWIPE, Confirm, NEXT, CAPTURE, SUBMIT PHOTO), each shown only on its own page, and Print card on the scratch card page, which prints the card as a handwritten 4x6 card through the Handwriting Composer. On a phone it also logs in for you (Google or email, asked once per site), opens the Entry Request form right after a login (or with its "Entry Request" button), types your saved full name into it and opens the signature box.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://chumbacasino.com/*
@@ -34,7 +34,9 @@
 //
 // "Print card" opens the Handwriting Composer (a server on the home network) with the card
 // text; the composer asks once per phone whose handwriting to use, writes the 4x6 card and
-// prints it. Only works on the same Wi-Fi as that server. Each home runs its own (the
+// prints it. After the first print (in front, to pick the person) the print page opens in a
+// tab behind the form and closes itself, and the text panel closes after a few seconds.
+// Only works on the same Wi-Fi as that server. Each home runs its own (the
 // card-print-kit in the SC Collector repo); the gear button sets which one this phone uses.
 // On a PC it opens the server on that PC itself (localhost:4173) unless the gear says
 // otherwise, e.g. a PC printing to Scott's printer over Remote Desktop.
@@ -324,6 +326,7 @@
     }
 
     function show(text, status, isError) {
+        keepPanel();   // a close still pending from an earlier print
         const t = $('text');
         t.value = text;
         $('status').textContent = status;
@@ -340,6 +343,11 @@
     // Read when the page loads: the Print tap has to open its tab before any await.
     let composerUrl = DEFAULT_COMPOSER;
     loadValue(COMPOSER_KEY).then(v => { if (v) composerUrl = v; });
+    // The print server address that has already had a print page opened in front on this device
+    // (where whose handwriting was picked); prints to it open behind the form from then on
+    const FRONT_OPENED_KEY = 'printFrontOpened';
+    let frontOpened = '';
+    loadValue(FRONT_OPENED_KEY).then(v => { if (v) frontOpened = v; });
 
     // "192.168.1.50" -> "http://192.168.1.50:4173/"
     function normalizeComposer(raw) {
@@ -380,20 +388,27 @@
         }
         const copying = copy(text);
         const url = composerUrl + '#card=' + encodeURIComponent(text);
+        // The print page opens BEHIND this one: it draws the card, prints it and closes itself, and
+        // you stay on the form. Except the first print from this device to this print server: the
+        // print page asks once whose handwriting to use, so that one opens in front.
+        const background = frontOpened === composerUrl;
         // The extension's own "open a new tab" always makes a fresh tab; Safari's window.open
         // from inside the card's frame sometimes replaced another open tab instead.
         let win = null;
         try {
-            if (typeof GM !== 'undefined' && GM && typeof GM.openInTab === 'function') { GM.openInTab(url, false); win = true; }
-            else if (typeof GM_openInTab === 'function') { GM_openInTab(url, { active: true, insert: true }); win = true; }
+            if (typeof GM !== 'undefined' && GM && typeof GM.openInTab === 'function') { GM.openInTab(url, background); win = true; }
+            else if (typeof GM_openInTab === 'function') { GM_openInTab(url, { active: !background, insert: true }); win = true; }
         } catch (e) { win = null; }
-        if (!win) win = window.open(url, '_blank');
+        if (!win) win = window.open(url, '_blank');   // a plain pop-up always comes to the front
         show(text, '', false);
         const way = await copying;
         if (win) {
             try { if (win !== true) win.opener = null; } catch (e) {}
-            $('status').textContent = (way ? 'Copied ✓ · ' : '') + 'Print page opened';
+            if (!background) { frontOpened = composerUrl; saveValue(FRONT_OPENED_KEY, composerUrl); }
+            $('status').textContent = (way ? 'Copied ✓ · ' : '') +
+                (background && win === true ? 'Printing in the background' : 'Print page opened');
             $('status').className = 'status';
+            closePanelSoon();
         } else {
             $('open').href = url;
             $('open').style.display = 'block';
@@ -409,6 +424,18 @@
     $('select').addEventListener('click', selectAll);
 
     $('close').addEventListener('click', () => { $('panel').style.display = 'none'; });
+
+    // After Print card the text panel closes itself a few seconds later. Touching the panel
+    // (to copy or select the text) keeps it open.
+    const PANEL_CLOSE_MS = 4000;
+    let panelCloseTimer = null;
+    function keepPanel() { clearTimeout(panelCloseTimer); panelCloseTimer = null; }
+    function closePanelSoon() {
+        keepPanel();
+        panelCloseTimer = setTimeout(() => { panelCloseTimer = null; $('panel').style.display = 'none'; }, PANEL_CLOSE_MS);
+    }
+    $('panel').addEventListener('pointerdown', keepPanel);
+    $('panel').addEventListener('focusin', keepPanel);
 
     function toastMsg(msg) {
         $('toast').textContent = msg;
