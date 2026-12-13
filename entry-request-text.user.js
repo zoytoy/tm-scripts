@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.5.3
+// @version      1.5.4
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request form: big step buttons for each page (SWIPE, Confirm, NEXT, CAPTURE, SUBMIT PHOTO), each shown only on its own page, and Print card on the scratch card page, which prints the card as a handwritten 4x6 card through the Handwriting Composer. On a phone it also logs in for you (Google or email, asked once per site), opens the Entry Request form right after a login (or with its "Entry Request" button), types your saved full name into it and opens the signature box.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://chumbacasino.com/*
@@ -65,6 +65,7 @@
     const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const IS_PHONE = IS_IOS || /Android/i.test(navigator.userAgent);
+    const IS_ANDROID = IS_PHONE && !IS_IOS;
 
     // Where Print card goes when the gear hasn't been set: phones use Scott's composer, a PC
     // uses the one running on itself. Other homes set their own address with the gear button.
@@ -134,6 +135,12 @@
             .name input { display: block; width: 100%; box-sizing: border-box; margin: 8px 0 10px;
                           padding: 8px 10px; border: 1px solid #9ca3af; border-radius: 6px;
                           font: 400 16px/1.3 system-ui, Segoe UI, Arial, sans-serif; color: #111; background: #fff; }
+            /* Android: the bar sits where the lobby's 📝 Entry Request button was (see WHERE THE
+               BUTTONS SIT); the panels open just above it, never off the top of the screen */
+            :host(.dock) .bar { top: var(--bar-top); left: var(--bar-left); transform: none; justify-content: flex-start;
+                                max-width: var(--bar-max, calc(100vw - 16px)); }
+            :host(.dock) .panel, :host(.dock) .name, :host(.dock) .toast { top: auto; bottom: var(--panel-bottom); }
+            :host(.dock) .panel, :host(.dock) .name { max-height: var(--panel-max); overflow: auto; }
             .toast { display: none; position: fixed; top: var(--panel-top, 52px); left: 50%; transform: translateX(-50%);
                      z-index: 2147483647; background: #15803d; color: #fff; border-radius: 6px; padding: 8px 14px;
                      font: 600 14px/1.2 system-ui, Segoe UI, Arial, sans-serif; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
@@ -197,6 +204,48 @@
         placeBar(barTop);
         loadValue(BAR_TOP_KEY).then(v => { const n = parseInt(v, 10); if (!isNaN(n)) placeBar(n); });
         window.addEventListener('resize', () => placeBar(barTop));
+    }
+
+    // Android (Firefox, Tampermonkey): the form is a frame in the lobby, and the frame's top (where
+    // the bar was) is often scrolled away or under the site's header. The lobby part of this script
+    // tells the frame where its 📝 Entry Request button sits on the screen (and hides that button
+    // while the form is open); the bar goes to that same spot, its panels just above it.
+    let dock = null;   // where this frame is on the lobby's screen, sent by the lobby
+    function placeDock() {
+        if (!dock) return;
+        const bar = root.querySelector('.bar');
+        const s = dock.width > 0 && window.innerWidth > 0 ? dock.width / window.innerWidth : 1;
+        const y = v => (v - dock.top) / s;   // lobby screen -> this frame
+        const visTop = Math.max(0, y(0));
+        const visBottom = Math.min(window.innerHeight, y(dock.vh));
+        const visLeft = Math.max(0, -dock.left / s);
+        const visRight = Math.min(window.innerWidth, (dock.vw - dock.left) / s);
+        host.classList.add('dock');
+        host.style.setProperty('--bar-max', Math.max(120, visRight - visLeft - 16) + 'px');
+        const h = bar.offsetHeight, w = bar.offsetWidth;
+        // Its bottom where the Entry Request button's bottom was (96px up from the screen's bottom)
+        let top = y(dock.vh - 96) - h;
+        top = Math.min(Math.max(top, visTop + 4), visBottom - h - 4);
+        top = Math.round(Math.min(Math.max(0, top), window.innerHeight - h));
+        let left = Math.min(Math.max(visLeft + 8, (8 - dock.left) / s), visRight - w - 8);
+        left = Math.round(Math.max(0, left));
+        host.style.setProperty('--bar-top', top + 'px');
+        host.style.setProperty('--bar-left', left + 'px');
+        host.style.setProperty('--panel-bottom', Math.round(window.innerHeight - top + 8) + 'px');
+        host.style.setProperty('--panel-max', Math.round(Math.max(140, top - visTop - 16)) + 'px');
+    }
+    if (IS_ANDROID) {
+        window.addEventListener('message', e => {
+            if (e.source !== window.parent) return;
+            if (!/^https:\/\/([a-z0-9-]+\.)*(chumbacasino|globalpoker|luckylandcasino)\.com$/.test(e.origin)) return;
+            const d = e.data;
+            if (!d || d.erDock !== 1) return;
+            const next = { top: +d.top || 0, left: +d.left || 0, width: +d.width || 0, vw: +d.vw || 0, vh: +d.vh || 0 };
+            if (!next.vw || !next.vh) return;
+            dock = next;
+            placeDock();
+        });
+        window.addEventListener('resize', placeDock);
     }
 
     (() => {
@@ -482,6 +531,7 @@
             box.appendChild(b);
         }
         if (IS_IOS) placeBar(barTop);
+        placeDock();
     }, 600);
 
     // ===== TYPE YOUR NAME INTO THE FORM (phones only) =====
@@ -717,6 +767,33 @@
             </style>
             <div class="wrap"><div class="msg" id="msg"></div><button id="er">📝 Entry Request</button></div>`;
         document.documentElement.appendChild(box);
+
+        // Android: while the form is open, its buttons (steps, Print card, gear) take this spot.
+        // The form's frame is told where the spot is on the screen (placeDock in the form part).
+        if (IS_ANDROID) {
+            const tellForm = () => {
+                const frames = [...document.querySelectorAll('iframe')]
+                    .filter(f => /payments\.vgwgroup\.net\//.test(f.src || '') && shown(f));
+                box.style.display = frames.length ? 'none' : '';
+                for (const f of frames) {
+                    const r = f.getBoundingClientRect();
+                    try {
+                        f.contentWindow.postMessage({ erDock: 1, top: r.top + f.clientTop, left: r.left + f.clientLeft,
+                            width: f.clientWidth * (r.width / (f.offsetWidth || r.width || 1)),
+                            vw: window.innerWidth, vh: window.innerHeight }, 'https://payments.vgwgroup.net');
+                    } catch (e) {}
+                }
+            };
+            setInterval(tellForm, 400);
+            let queued = false;
+            const soon = () => {
+                if (queued) return;
+                queued = true;
+                requestAnimationFrame(() => { queued = false; tellForm(); });
+            };
+            window.addEventListener('scroll', soon, { capture: true, passive: true });
+            window.addEventListener('resize', soon);
+        }
         const msg = (text, ms) => {
             const m = ui.getElementById('msg');
             m.textContent = text;
