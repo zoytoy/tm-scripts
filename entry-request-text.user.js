@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Entry Request Text Extractor
 // @namespace    https://payments.vgwgroup.net/
-// @version      1.5.2
+// @version      1.5.3
 // @description  On the Chumba / LuckyLand / Global Poker (VGW) Entry Request form: big step buttons for each page (SWIPE, Confirm, NEXT, CAPTURE, SUBMIT PHOTO), each shown only on its own page, and Print card on the scratch card page, which prints the card as a handwritten 4x6 card through the Handwriting Composer. On a phone it also logs in for you (Google or email, asked once per site), opens the Entry Request form right after a login (or with its "Entry Request" button), types your saved full name into it and opens the signature box.
 // @match        https://payments.vgwgroup.net/postal-request-codes*
 // @match        https://chumbacasino.com/*
@@ -411,7 +411,27 @@
         return heading && canvas && !!buttonByText(/^next$/i);
     };
 
+    // The pad's own Done button (only while the pad is open, so a stray "Done" elsewhere
+    // never shows it)
+    const padDone = () => padOpen() ? (buttonByText(/^done$/i) || byText(/^done$/i)) : null;
+
     const STEPS = [
+        // The signature pad, after you've signed: presses the pad's Done, which can sit low
+        // or off screen on a zoomed-in phone. If the pad is still open a moment later (the
+        // tap didn't take), scrolls to the pad's own Done and outlines it for a real tap.
+        { id: 'sign-done', label: '✍️ DONE', find: () => padDone(),
+          press: el => {
+              uiTap(el);
+              setTimeout(() => {
+                  const still = padDone();
+                  if (!still) return;
+                  still.scrollIntoView({ block: 'center' });
+                  still.style.outline = '3px solid #f59e0b';
+                  still.style.outlineOffset = '4px';
+                  setTimeout(() => { still.style.outline = ''; }, 4000);
+                  toastMsg('Tap the outlined Done');
+              }, 1200);
+          } },
         { id: 'swipe', label: '👉 SWIPE', find: () => swipeBar(),
           press: el => {
               el.scrollIntoView({ block: 'center' });
@@ -507,7 +527,7 @@
             }
             field.dispatchEvent(new Event('change', { bubbles: true }));
             field.blur();
-            toast(field.value === name ? 'Name typed ✓ - sign, then SWIPE' : "Couldn't type your name - tap the box and type it", 6000);
+            toast(field.value === name ? 'Name typed ✓ - sign, tap DONE, then SWIPE' : "Couldn't type your name - tap the box and type it", 6000);
             // Open the signature pad for you. Signing itself stays a real finger: the pad checks
             // for real touches (isTrusted) as its human check, so a script can't sign for you.
             await pause(700);
