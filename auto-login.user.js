@@ -11,7 +11,7 @@
 // @grant       GM_registerMenuCommand
 // @grant       GM_xmlhttpRequest
 // @noframes
-// @version     4.0.10
+// @version     4.0.11
 // @description Waits for captcha to solve, then auto-logs in to each casino using the method (Google, or email/password) each user chooses per site. The choice is asked once per site and stored on that computer, never overwritten by updates. The list of sites is shared through GitHub.
 // ==/UserScript==
 (function() {
@@ -431,6 +431,7 @@
     }
 
     let lastGoogleOpenClick = 0;
+    let googleSeenAt = 0; // when the Google button first showed - the captcha gets a moment to appear and solve before we click it
 
     function clickLoginButton(retryUntil = Date.now() + 8000) {
         const config = getSiteConfig();
@@ -475,6 +476,20 @@
         } else {
             const btn = findGoogleButton();
             if (btn) {
+                // Popup-login sites draw their captcha only after the login popup opens, so the page-load captcha
+                // check saw none. Give a captcha time to appear (when we opened the popup ourselves) and to solve.
+                if (!googleSeenAt) googleSeenAt = Date.now();
+                const waited = Date.now() - googleSeenAt;
+                const cap = getCaptchaState();
+                if (cap.present && !cap.solved && waited < CAPTCHA_TIMEOUT_MS) {
+                    if (waited < 600) console.log("Google button ready, waiting for the captcha to solve...");
+                    setTimeout(() => clickLoginButton(retryUntil), 500);
+                    return;
+                }
+                if (!cap.present && lastGoogleOpenClick && waited < 3000) {
+                    setTimeout(() => clickLoginButton(retryUntil), 500);
+                    return;
+                }
                 humanClick(btn);
                 console.log("Clicked Google login button");
             } else {
